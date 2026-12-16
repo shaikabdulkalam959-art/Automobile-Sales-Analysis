@@ -33,11 +33,11 @@ st.divider()
 
 DATA_PATH = os.path.join(
     os.path.dirname(__file__),
-    "automobile_cleaned(1).csv"
+    "automobile_cleaned (1).csv"
 )
 
 if not os.path.exists(DATA_PATH):
-    st.error("automobile_cleaned(1).csv not found!")
+    st.error("automobile_cleaned (1).csv not found!")
     st.stop()
 
 df = pd.read_csv(DATA_PATH)
