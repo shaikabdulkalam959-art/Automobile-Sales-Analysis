@@ -338,43 +338,192 @@ if "fuel" in filtered_df.columns:
         "vary across different fuel categories."
     )
 
+
 # --------------------------------------------------
-# GRAPH 5: PRICE BY TRANSMISSION
+# GRAPH 5: PRICE BY TRANSMISSION (CORRECTED)
 # --------------------------------------------------
 
 if "transmission" in filtered_df.columns:
 
-    st.header("5. Price Comparison by Transmission")
+    st.header("5. Transmission Type vs Average Selling Price")
 
-    transmission_table = (
-        filtered_df.groupby("transmission")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Vehicle_Count=("selling_price", "count"),
-            Maximum_Price=("selling_price", "max")
+    # Step 1: Clean transmission values
+    transmission_df = filtered_df.copy()
+
+    transmission_df["transmission"] = (
+        transmission_df["transmission"]
+        .astype(str)
+        .str.strip()
+        .str.lower()
+    )
+
+    # Step 2: Standardize categories
+    def clean_transmission(value):
+
+        if "manual" in value:
+            return "Manual"
+
+        elif "automatic" in value:
+            return "Automatic"
+
+        else:
+            return None
+
+    transmission_df["transmission"] = (
+        transmission_df["transmission"]
+        .apply(clean_transmission)
+    )
+
+    # Step 3: Remove invalid and missing values
+    transmission_df = transmission_df.dropna(
+        subset=["transmission", "selling_price"]
+    )
+
+    if transmission_df.empty:
+
+        st.warning(
+            "No valid Manual or Automatic transmission records found."
         )
-        .reset_index()
-    )
 
-    fig, ax = plt.subplots(figsize=(8, 5))
+    else:
 
-    sns.barplot(
-        data=transmission_table,
-        x="transmission",
-        y="Average_Price",
-        ax=ax
-    )
+        # Step 4: Calculate statistics
+        transmission_table = (
+            transmission_df.groupby("transmission")
+            .agg(
+                Total_Vehicles=("selling_price", "count"),
+                Average_Price=("selling_price", "mean"),
+                Median_Price=("selling_price", "median"),
+                Minimum_Price=("selling_price", "min"),
+                Maximum_Price=("selling_price", "max"),
+                Standard_Deviation=("selling_price", "std")
+            )
+            .reset_index()
+        )
 
-    ax.set_title("Average Price: Manual vs Automatic")
-    ax.set_xlabel("Transmission")
-    ax.set_ylabel("Average Price (₹)")
+        # Step 5: Arrange categories
+        order = ["Manual", "Automatic"]
 
-    show_chart(
-        fig,
-        transmission_table,
-        "This graph compares the average prices of manual "
-        "and automatic transmission vehicles."
-    )
+        transmission_table["transmission"] = pd.Categorical(
+            transmission_table["transmission"],
+            categories=order,
+            ordered=True
+        )
+
+        transmission_table = (
+            transmission_table
+            .sort_values("transmission")
+        )
+
+        # Step 6: Draw corrected bar chart
+        fig, ax = plt.subplots(figsize=(9, 5))
+
+        bars = ax.bar(
+            transmission_table["transmission"].astype(str),
+            transmission_table["Average_Price"],
+            width=0.5,
+            edgecolor="black"
+        )
+
+        # Add price labels above bars
+        for bar in bars:
+            height = bar.get_height()
+
+            ax.annotate(
+                f"₹{height:,.0f}",
+                xy=(bar.get_x() + bar.get_width() / 2, height),
+                xytext=(0, 8),
+                textcoords="offset points",
+                ha="center",
+                fontsize=10,
+                fontweight="bold"
+            )
+
+        ax.set_title(
+            "Average Selling Price: Manual vs Automatic",
+            fontsize=14,
+            fontweight="bold"
+        )
+
+        ax.set_xlabel("Transmission Type")
+        ax.set_ylabel("Average Selling Price (₹)")
+
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_axisbelow(True)
+
+        plt.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+        # Step 7: Display detailed analysis table
+        st.subheader("Transmission Price Comparison Table")
+
+        display_table = transmission_table.copy()
+
+        price_columns = [
+            "Average_Price",
+            "Median_Price",
+            "Minimum_Price",
+            "Maximum_Price",
+            "Standard_Deviation"
+        ]
+
+        for col in price_columns:
+            display_table[col] = display_table[col].round(2)
+
+        st.dataframe(
+            display_table,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        # Step 8: Display interpretation
+        st.subheader("📌 Graph Analysis")
+
+        if len(transmission_table) == 2:
+
+            manual_price = transmission_table.loc[
+                transmission_table["transmission"] == "Manual",
+                "Average_Price"
+            ].iloc[0]
+
+            automatic_price = transmission_table.loc[
+                transmission_table["transmission"] == "Automatic",
+                "Average_Price"
+            ].iloc[0]
+
+            difference = abs(manual_price - automatic_price)
+
+            if manual_price > automatic_price:
+                result = "Manual vehicles"
+            elif automatic_price > manual_price:
+                result = "Automatic vehicles"
+            else:
+                result = "Both transmission categories"
+
+            st.write(
+                f"""
+                - Average Manual Price: ₹{manual_price:,.2f}
+                - Average Automatic Price: ₹{automatic_price:,.2f}
+                - Absolute Price Difference: ₹{difference:,.2f}
+                - Higher Average Price: {result}
+
+                This analysis compares the average resale prices
+                of manual and automatic transmission vehicles.
+                """
+            )
+
+        else:
+            st.info(
+                "Only one valid transmission category is available "
+                "in the selected dataset."
+            )
+
+        st.caption(
+            "Invalid transmission categories and missing values "
+            "are excluded from this comparison."
+        )
 
 # --------------------------------------------------
 # GRAPH 6: MANUFACTURING YEAR VS PRICE
