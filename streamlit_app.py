@@ -125,13 +125,13 @@ fuel preferences, engine specifications and vehicle condition.
 
 st.divider()
 
-if not os.path.exists(CLEANED_FILE):
+if not os.path.exists(automobile_cleaned (1).csv):
     st.error(
         "Cleaned dataset not found: automobile_cleaned (1).csv"
     )
     st.stop()
 
-df = pd.read_csv(CLEANED_FILE)
+df = pd.read_csv(automobile_cleaned (1).csv)
 df = normalize_columns(df)
 
 # Convert numerical columns
