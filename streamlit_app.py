@@ -21,7 +21,8 @@ Run:
 
 Data (any ONE of these works, checked in this order):
     * a CSV uploaded in the sidebar (raw used_cars.csv OR the cleaned CSV)
-    * Automobile_Sales_Analysis/data/processed/automobile_cleaned.csv
+    * automobile_cleaned.csv or 'automobile_cleaned (1).csv' next to this file
+      (or Automobile_Sales_Analysis/data/processed/automobile_cleaned.csv)
     * used_cars.csv  (same folder as this file, or ./data/used_cars.csv)
 """
 
@@ -366,7 +367,9 @@ def load_data(file_bytes: bytes | None, path_str: str | None):
 
 
 def find_default_file() -> str | None:
-    candidates = [
+    """Look for the dataset next to this file / in the working folder.
+    Handles download names such as 'automobile_cleaned (1).csv'."""
+    exact = [
         "Automobile_Sales_Analysis/data/processed/automobile_cleaned.csv",
         "data/processed/automobile_cleaned.csv",
         "automobile_cleaned.csv",
@@ -374,11 +377,18 @@ def find_default_file() -> str | None:
         "data/used_cars.csv",
         "/content/used_cars.csv",
     ]
-    for c in candidates:
+    for c in exact:
         for base in (HERE, Path.cwd()):
             p = (base / c) if not c.startswith("/") else Path(c)
             if p.exists():
                 return str(p)
+    # Fallback: any CSV whose name contains "automobile_cleaned" or "used_cars"
+    for base in (HERE, Path.cwd(), HERE / "data"):
+        if base.exists():
+            for pattern in ("automobile_cleaned*.csv", "used_cars*.csv"):
+                hits = sorted(base.glob(pattern))
+                if hits:
+                    return str(hits[0])
     return None
 
 
