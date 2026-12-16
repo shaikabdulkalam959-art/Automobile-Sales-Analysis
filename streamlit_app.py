@@ -567,7 +567,22 @@ if "year" in filtered_df.columns:
 # --------------------------------------------------
 # GRAPH 7: MILEAGE VS PRICE
 # --------------------------------------------------
+st.subheader("🔍 Mileage Data Diagnostic")
 
+st.write("Available columns:", filtered_df.columns.tolist())
+
+if "mileage" in filtered_df.columns:
+    st.write("Mileage sample:")
+    st.dataframe(filtered_df["mileage"].head(10))
+
+    st.write("Mileage missing values:",
+             filtered_df["mileage"].isna().sum())
+
+    st.write("Mileage valid values:",
+             filtered_df["mileage"].notna().sum())
+
+st.write("Selling price missing values:",
+         filtered_df["selling_price"].isna().sum())
 if "mileage" in filtered_df.columns:
 
     st.header("7. Mileage vs Selling Price")
