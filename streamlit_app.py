@@ -22,13 +22,13 @@ import streamlit as st
 
 DATA_PATH = os.path.join(
     os.path.dirname(__file__),
-    "automobile_cleaned.csv"
+    "automobile_cleaned (1).csv"
 )
 
 if os.path.exists(DATA_PATH):
     df = pd.read_csv(DATA_PATH)
 else:
-    st.error("automobile_cleaned.csv not found!")
+    st.error("automobile_cleaned (1).csv not found!")
     st.stop()
 # Sidebar
 st.sidebar.header("Filters")
