@@ -16,8 +16,20 @@ st.title("🚗 Automobile Sales and Price Analysis")
 st.write("Interactive Data Analysis Dashboard")
 
 # Load dataset
-df = pd.read_csv("automobile_cleaned.csv")
+import os
+import pandas as pd
+import streamlit as st
 
+DATA_PATH = os.path.join(
+    os.path.dirname(__file__),
+    "automobile_cleaned.csv"
+)
+
+if os.path.exists(DATA_PATH):
+    df = pd.read_csv(DATA_PATH)
+else:
+    st.error("automobile_cleaned.csv not found!")
+    st.stop()
 # Sidebar
 st.sidebar.header("Filters")
 
