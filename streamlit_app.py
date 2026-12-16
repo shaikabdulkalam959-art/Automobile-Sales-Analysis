@@ -567,54 +567,157 @@ if "year" in filtered_df.columns:
 # --------------------------------------------------
 # GRAPH 7: MILEAGE VS PRICE
 # --------------------------------------------------
-st.subheader("🔍 Mileage Data Diagnostic")
 
-st.write("Available columns:", filtered_df.columns.tolist())
+# --------------------------------------------------
+# GRAPH 7: MILEAGE VS SELLING PRICE
+# --------------------------------------------------
 
-if "mileage" in filtered_df.columns:
-    st.write("Mileage sample:")
-    st.dataframe(filtered_df["mileage"].head(10))
+st.header("7. Mileage vs Selling Price")
 
-    st.write("Mileage missing values:",
-             filtered_df["mileage"].isna().sum())
+# Make a copy of the filtered dataset
+mileage_df = filtered_df.copy()
 
-    st.write("Mileage valid values:",
-             filtered_df["mileage"].notna().sum())
+# Check mileage column
+if "mileage" not in mileage_df.columns:
 
-st.write("Selling price missing values:",
-         filtered_df["selling_price"].isna().sum())
-if "mileage" in filtered_df.columns:
+    st.error("Mileage column is missing from dataset.")
 
-    st.header("7. Mileage vs Selling Price")
+else:
 
-    mileage_df = filtered_df.dropna(
-        subset=["mileage", "selling_price"]
+    # Convert mileage to numeric
+    mileage_df["mileage"] = pd.to_numeric(
+        mileage_df["mileage"]
+        .astype(str)
+        .str.extract(r"([-+]?\d*\.?\d+)")[0],
+        errors="coerce"
     )
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    sns.scatterplot(
-        data=mileage_df,
-        x="mileage",
-        y="selling_price",
-        hue="fuel" if "fuel" in mileage_df.columns else None,
-        alpha=0.7,
-        ax=ax
+    # Convert selling price to numeric
+    mileage_df["selling_price"] = pd.to_numeric(
+        mileage_df["selling_price"],
+        errors="coerce"
     )
 
-    ax.set_title("Mileage vs Selling Price")
-    ax.set_xlabel("Mileage (km/l)")
-    ax.set_ylabel("Selling Price (₹)")
+    # Remove infinite values
+    mileage_df = mileage_df.replace(
+        [np.inf, -np.inf],
+        np.nan
+    )
 
-    show_chart(
-        fig,
+    # Count valid and missing values
+    total_records = len(mileage_df)
+
+    missing_mileage = mileage_df["mileage"].isna().sum()
+
+    valid_mileage = mileage_df["mileage"].notna().sum()
+
+    # Display metrics
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Total Records", total_records)
+    col2.metric("Valid Mileage", valid_mileage)
+    col3.metric("Missing Mileage", missing_mileage)
+
+    # Diagnostic table
+    st.subheader("Mileage Data Information")
+
+    st.write(
+        "Mileage values are checked and converted into numeric format."
+    )
+
+    st.dataframe(
         mileage_df[
             ["mileage", "selling_price"]
-            + (["fuel"] if "fuel" in mileage_df.columns else [])
-        ].head(100),
-        "This scatter plot investigates the relationship between "
-        "fuel efficiency and automobile selling price."
+        ].head(20),
+        use_container_width=True
     )
+
+    # Keep only valid records for plotting
+    valid_df = mileage_df.dropna(
+        subset=["mileage", "selling_price"]
+    ).copy()
+
+    valid_df = valid_df[
+        (valid_df["mileage"] > 0) &
+        (valid_df["selling_price"] > 0)
+    ]
+
+    if len(valid_df) > 0:
+
+        # Create scatter plot
+        fig, ax = plt.subplots(figsize=(11, 6))
+
+        sns.scatterplot(
+            data=valid_df,
+            x="mileage",
+            y="selling_price",
+            alpha=0.6,
+            s=50,
+            ax=ax
+        )
+
+        ax.set_title(
+            "Mileage vs Selling Price",
+            fontsize=15,
+            fontweight="bold"
+        )
+
+        ax.set_xlabel("Mileage")
+        ax.set_ylabel("Selling Price (₹)")
+        ax.grid(alpha=0.3)
+
+        plt.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+        # Statistical information
+        st.subheader("Mileage Statistical Analysis")
+
+        st.dataframe(
+            valid_df[
+                ["mileage", "selling_price"]
+            ].describe().round(2),
+            use_container_width=True
+        )
+
+        # Correlation
+        correlation = valid_df[
+            ["mileage", "selling_price"]
+        ].corr().iloc[0, 1]
+
+        st.metric(
+            "Mileage vs Selling Price Correlation",
+            f"{correlation:.3f}"
+        )
+
+        # Supporting data
+        st.subheader("Supporting Data Table")
+
+        st.dataframe(
+            valid_df[
+                ["name", "model_year", "mileage", "selling_price"]
+            ].head(100),
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.success(
+            f"Graph generated using {len(valid_df)} valid records."
+        )
+
+    else:
+
+        st.warning(
+            "No valid mileage records are available. "
+            "The original mileage data must be recovered "
+            "before this graph can be generated."
+        )
+
+        st.info(
+            "No artificial mileage values have been added. "
+            "This protects the accuracy of your analysis."
+        )
 
 # --------------------------------------------------
 # GRAPH 8: KILOMETERS DRIVEN VS PRICE
