@@ -1,1177 +1,1101 @@
+"""
+Automobile Sales & Price Analysis — Streamlit Dashboard
+=======================================================
+Turns the whole notebook project into one interactive app:
 
-import os
+  1. Data loading + cleaning pipeline (mileage / price / engine parsing,
+     missing values, duplicates, IQR outlier capping, mileage category)
+  2. EDA charts (brand, mileage, fuel, transmission, year, price, correlation)
+  3. The 8 SQLite queries from the notebook (run live on the filtered data)
+  4. Dashboard KPIs, price ranges, accident history, mileage categories
+  5. Searchable data explorer + CSV download
+
+Every categorical column (brand, model, fuel type, transmission, accident,
+clean title, colours, mileage category, price range) is shown with ALL of its
+categories side by side in their own columns / rows. Nothing is merged into an
+"Other" bucket.
+
+Run:
+    pip install streamlit pandas numpy plotly matplotlib
+    streamlit run streamlit_app.py
+
+Data (any ONE of these works, checked in this order):
+    * a CSV uploaded in the sidebar (raw used_cars.csv OR the cleaned CSV)
+    * Automobile_Sales_Analysis/data/processed/automobile_cleaned.csv
+    * used_cars.csv  (same folder as this file, or ./data/used_cars.csv)
+"""
+
+import re
+import sqlite3
+from datetime import date
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
-import matplotlib.pyplot as plt
-import seaborn as sns
 
-# ==========================================================
-# 1. PAGE CONFIGURATION
-# ==========================================================
-
+# ----------------------------------------------------------------------------
+# PAGE CONFIG
+# ----------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Automobile Sales Analysis",
+    page_title="Automobile Analytics Dashboard",
     page_icon="🚗",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-sns.set_theme(style="whitegrid", context="notebook")
+pd.set_option("styler.render.max_elements", 5_000_000)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Works on old and new Streamlit versions (use_container_width was replaced by width="stretch")
+_ver = tuple(int(x) for x in re.findall(r"\d+", st.__version__)[:2])
+STRETCH = {"width": "stretch"} if _ver >= (1, 50) else {"use_container_width": True}
 
-CLEANED_FILE = os.path.join(
-    BASE_DIR, "automobile_cleaned (1).csv"
-)
+HERE = Path(__file__).resolve().parent
+CURRENT_YEAR = date.today().year
 
-ORIGINAL_FILE = os.path.join(
-    BASE_DIR, "original_automobile.csv"
-)
+PALETTE = [
+    "#6366F1", "#EC4899", "#14B8A6", "#F59E0B", "#3B82F6",
+    "#8B5CF6", "#EF4444", "#10B981", "#F97316", "#06B6D4",
+]
+GRADIENTS = [
+    "linear-gradient(135deg,#6366F1,#8B5CF6)",
+    "linear-gradient(135deg,#EC4899,#F97316)",
+    "linear-gradient(135deg,#14B8A6,#3B82F6)",
+    "linear-gradient(135deg,#F59E0B,#EF4444)",
+    "linear-gradient(135deg,#10B981,#06B6D4)",
+    "linear-gradient(135deg,#3B82F6,#6366F1)",
+    "linear-gradient(135deg,#8B5CF6,#EC4899)",
+    "linear-gradient(135deg,#0EA5E9,#14B8A6)",
+]
+INK = "#1F2547"
 
-# ==========================================================
-# 2. CUSTOM HELPER FUNCTIONS
-# ==========================================================
-
-def normalize_columns(data):
-
-    data.columns = [
-        str(c).strip().lower().replace(" ", "_")
-        for c in data.columns
-    ]
-
-    aliases = {
-        "milage": "mileage",
-        "mileage_kmpl": "mileage",
-        "price": "selling_price",
-        "brand": "name",
-        "year": "model_year",
-        "fuel": "fuel_type",
-        "engine_cc": "engine_capacity",
-        "max_power": "horsepower"
-    }
-
-    for old, new in aliases.items():
-
-        if old in data.columns and new not in data.columns:
-            data.rename(columns={old: new}, inplace=True)
-
-    return data
-
-
-def numeric_convert(series):
-
-    return pd.to_numeric(
-        series.astype("string")
-        .str.replace(",", "", regex=False)
-        .str.extract(r"([-+]?\d*\.?\d+)")[0],
-        errors="coerce"
-    )
-
-
-def clean_text(series):
-
-    return (
-        series.astype("string")
-        .str.strip()
-        .str.lower()
-        .str.replace(r"\s+", " ", regex=True)
-    )
-
-
-def money(value):
-
-    if pd.isna(value):
-        return "N/A"
-
-    return f"₹{value:,.0f}"
-
-
-def get_brand(name):
-
-    if pd.isna(name):
-        return "Unknown"
-
-    return str(name).strip().split()[0]
-
-
-def show_table(data, title="Supporting Data Table"):
-
-    st.subheader(title)
-
-    if data.empty:
-        st.info("No records available.")
-
-    else:
-        st.dataframe(
-            data,
-            use_container_width=True,
-            hide_index=True
-        )
-
-
-def show_chart(fig, data, analysis):
-
-    st.pyplot(fig, use_container_width=True)
-
-    plt.close(fig)
-
-    st.markdown("**📌 Graph Analysis**")
-
-    st.write(analysis)
-
-    show_table(data)
-
-
-def clean_figure():
-
-    return plt.subplots(figsize=(11, 6))
-
-
-# ==========================================================
-# 3. DASHBOARD HEADER
-# ==========================================================
-
-st.title("🚗 Automobile Sales and Price Analysis")
-
-st.markdown("""
-### Complete Exploratory Data Analysis Dashboard
-
-Analyze automobile prices, brands, mileage, fuel types,
-transmission systems, vehicle conditions and specifications.
-
-This dashboard provides interactive visualizations,
-statistical summaries and detailed supporting tables.
-""")
-
-st.divider()
-
-
-# ==========================================================
-# 4. LOAD CLEANED DATASET
-# ==========================================================
-
-if not os.path.exists(CLEANED_FILE):
-
-    st.error(
-        "automobile_cleaned (1).csv was not found. "
-        "Check your GitHub repository."
-    )
-
-    st.stop()
-
-
-df = pd.read_csv(CLEANED_FILE)
-
-df = normalize_columns(df)
-
-# Convert numerical columns
-
-numeric_columns = [
-    "selling_price",
-    "model_year",
-    "mileage",
-    "engine_capacity",
-    "horsepower",
-    "car_age",
-    "km_driven",
-    "seats"
+MILEAGE_ORDER = ["Low Mileage", "Medium Mileage", "High Mileage"]
+PRICE_RANGE_ORDER = ["Below 25K", "25K - 50K", "50K - 100K", "Above 100K"]
+IQR_COLUMNS = ["price", "milage", "engine_capacity"]
+CATEGORICAL_COLUMNS = [
+    "brand", "model", "fuel_type", "transmission",
+    "accident", "clean_title", "ext_col", "int_col",
 ]
 
-for col in numeric_columns:
+LABELS = {
+    "brand": "Brand", "model": "Model", "model_year": "Model Year",
+    "milage": "Mileage", "fuel_type": "Fuel Type", "engine": "Engine",
+    "transmission": "Transmission", "ext_col": "Exterior Colour",
+    "int_col": "Interior Colour", "accident": "Accident History",
+    "clean_title": "Clean Title", "price": "Price",
+    "engine_capacity": "Engine Capacity (L)", "horsepower": "Horsepower",
+    "mileage_category": "Mileage Category", "price_range": "Price Range",
+    "car_age": "Car Age",
+}
 
-    if col in df.columns:
+# ----------------------------------------------------------------------------
+# STYLING (CSS)
+# ----------------------------------------------------------------------------
+st.markdown(
+    f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap');
 
-        df[col] = numeric_convert(df[col])
+html, body, [class*="css"], .stApp {{ font-family: 'Poppins', sans-serif; }}
+
+.stApp {{
+    background: linear-gradient(135deg, #f4f6ff 0%, #fdf2f8 55%, #effcf9 100%);
+    color: {INK};
+}}
+.block-container {{ padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1500px; }}
+header[data-testid="stHeader"] {{ background: transparent; }}
+
+/* Main-area text always readable on the light canvas */
+.main h1, .main h2, .main h3, .main h4, .main h5, .main p, .main label,
+.main .stMarkdown, .main [data-testid="stWidgetLabel"] p,
+.main [data-testid="stCaptionContainer"] {{ color: {INK}; }}
+
+/* ---------- HERO ---------- */
+.hero {{
+    background: linear-gradient(120deg,#312E81 0%,#6D28D9 45%,#DB2777 100%);
+    border-radius: 26px; padding: 34px 40px; color: #fff; margin-bottom: 22px;
+    box-shadow: 0 18px 40px rgba(99,102,241,.35); position: relative; overflow: hidden;
+}}
+.hero:after {{
+    content:""; position:absolute; right:-80px; top:-80px; width:320px; height:320px;
+    background: radial-gradient(circle, rgba(255,255,255,.25), transparent 65%);
+}}
+.hero h1 {{ color:#fff !important; font-weight:800; font-size:2.3rem; margin:0 0 6px 0; }}
+.hero p  {{ color:rgba(255,255,255,.88) !important; margin:0; font-size:1.02rem; }}
+.hero .pill {{
+    display:inline-block; margin:14px 8px 0 0; padding:5px 14px; border-radius:30px;
+    background:rgba(255,255,255,.18); font-size:.82rem; color:#fff; backdrop-filter: blur(4px);
+}}
+
+/* ---------- KPI CARDS ---------- */
+.kpi {{
+    border-radius: 20px; padding: 20px 22px; color:#fff; min-height: 132px;
+    box-shadow: 0 10px 24px rgba(31,37,71,.18); transition: transform .2s ease;
+}}
+.kpi:hover {{ transform: translateY(-4px); }}
+.kpi-label {{ font-size:.78rem; letter-spacing:.09em; text-transform:uppercase; opacity:.9; font-weight:600; }}
+.kpi-value {{ font-size:1.85rem; font-weight:800; line-height:1.25; margin:4px 0 2px; word-break:break-word; }}
+.kpi-sub   {{ font-size:.8rem; opacity:.85; }}
+
+/* ---------- CATEGORY CARDS ---------- */
+.cat {{
+    border-radius: 18px; padding: 16px 18px; color:#fff; min-height: 128px;
+    box-shadow: 0 8px 20px rgba(31,37,71,.15); margin-bottom: 14px;
+}}
+.cat-name  {{ font-weight:700; font-size:.98rem; margin-bottom:6px; word-break:break-word; }}
+.cat-count {{ font-size:1.55rem; font-weight:800; line-height:1.1; }}
+.cat-meta  {{ font-size:.78rem; opacity:.92; margin-top:4px; }}
+.cat-bar   {{ height:6px; border-radius:6px; background:rgba(255,255,255,.3); margin-top:10px; }}
+.cat-bar > div {{ height:6px; border-radius:6px; background:#fff; }}
+
+/* ---------- SECTION TITLES ---------- */
+.sec {{
+    font-weight:700; font-size:1.25rem; margin: 26px 0 12px 0; color:{INK};
+    display:flex; align-items:center; gap:10px;
+}}
+.sec:before {{
+    content:""; width:6px; height:26px; border-radius:6px;
+    background:linear-gradient(180deg,#6366F1,#EC4899);
+}}
+.sub {{ color:#5b6188; font-size:.9rem; margin:-6px 0 12px 16px; }}
+
+/* ---------- TABS ---------- */
+.stTabs [data-baseweb="tab-list"] {{
+    gap: 8px; background: rgba(255,255,255,.65); padding: 8px; border-radius: 18px;
+    box-shadow: 0 6px 18px rgba(31,37,71,.08); flex-wrap: wrap;
+}}
+.stTabs [data-baseweb="tab"] {{
+    height: 44px; border-radius: 12px; padding: 0 18px !important; font-weight:600; color:{INK};
+    background: transparent;
+}}
+.stTabs [aria-selected="true"] {{
+    background: linear-gradient(120deg,#6366F1,#EC4899) !important; color:#fff !important;
+    box-shadow: 0 6px 14px rgba(99,102,241,.4);
+}}
+.stTabs [aria-selected="true"] p {{ color:#fff !important; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display:none; }}
+
+/* ---------- CHART CARDS ---------- */
+[data-testid="stPlotlyChart"] {{
+    background:#fff; border-radius:20px; padding:10px;
+    box-shadow: 0 8px 22px rgba(31,37,71,.09);
+}}
+
+/* ---------- GRADIENT TABLES ---------- */
+.tbl-wrap {{
+    border-radius:18px; overflow:auto; background:#fff; margin-bottom:12px;
+    box-shadow: 0 8px 22px rgba(31,37,71,.10);
+}}
+.tbl-wrap table {{ border-collapse:collapse; width:100%; font-size:.86rem; }}
+.tbl-wrap th {{
+    position:sticky; top:0; z-index:2; padding:12px 14px; text-align:center !important;
+    color:#fff !important; font-weight:600; letter-spacing:.02em;
+    background:linear-gradient(120deg,#4338CA,#7C3AED,#DB2777) !important;
+}}
+.tbl-wrap td {{ padding:9px 14px; text-align:center; color:{INK}; border-bottom:1px solid #eef0fa; }}
+.tbl-wrap tbody tr:nth-child(even) td {{ background-color:#f8f9ff; }}
+.tbl-wrap tbody tr:hover td {{ filter:brightness(.96); }}
+
+/* ---------- SIDEBAR ---------- */
+section[data-testid="stSidebar"] {{
+    background: linear-gradient(180deg,#1E1B4B 0%,#312E81 55%,#4C1D95 100%);
+}}
+section[data-testid="stSidebar"] * {{ color:#F1F2FF; }}
+section[data-testid="stSidebar"] [data-baseweb="select"] * {{ color:{INK} !important; }}
+section[data-testid="stSidebar"] [data-baseweb="tag"] * {{ color:#fff !important; }}
+section[data-testid="stSidebar"] input {{ color:{INK} !important; }}
+section[data-testid="stSidebar"] [data-testid="stFileUploader"] section {{
+    background: rgba(255,255,255,.94); border-radius: 14px;
+}}
+section[data-testid="stSidebar"] [data-testid="stFileUploader"] section * {{ color:{INK} !important; }}
+section[data-testid="stSidebar"] [data-testid="stFileUploader"] button {{
+    background:#fff; border:1px solid #c7cbe8;
+}}
+.brand-box {{
+    background:rgba(255,255,255,.12); border-radius:18px; padding:16px 18px; margin-bottom:14px;
+}}
+.brand-box h2 {{ margin:0; font-size:1.35rem; font-weight:800; color:#fff !important; }}
+.brand-box h2 span {{ color:#F9A8D4 !important; }}
+.brand-box p {{ margin:2px 0 0 0; font-size:.78rem; opacity:.85; color:#fff !important; }}
+
+div[data-testid="stDownloadButton"] button, .stButton button {{
+    background: linear-gradient(120deg,#6366F1,#EC4899); color:#fff; border:0;
+    border-radius:12px; font-weight:600; padding:.55rem 1.2rem;
+}}
+</style>
+""",
+    unsafe_allow_html=True,
+)
 
 
-df = df.replace([np.inf, -np.inf], np.nan)
-
-if "selling_price" not in df.columns:
-
-    st.error("Selling price column is missing.")
-
-    st.stop()
-
-
-df = df[
-    df["selling_price"].notna() &
-    (df["selling_price"] > 0)
-].copy()
+# ----------------------------------------------------------------------------
+# DATA LOADING + CLEANING (mirrors the notebook step by step)
+# ----------------------------------------------------------------------------
+def _detect_outliers(data: pd.DataFrame, column: str):
+    q1, q3 = data[column].quantile(0.25), data[column].quantile(0.75)
+    iqr = q3 - q1
+    lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    n_out = int(((data[column] < lower) | (data[column] > upper)).sum())
+    return q1, q3, iqr, lower, upper, n_out
 
 
-# ==========================================================
-# 5. RESTORE ACTUAL MILEAGE VALUES
-# ==========================================================
+def clean_raw(df_raw: pd.DataFrame):
+    """Full cleaning pipeline from the notebook. Returns (clean_df, log)."""
+    df = df_raw.copy()
+    log = {"raw_rows": len(df), "raw_cols": df.shape[1]}
 
-st.header("🔧 Data Recovery and Validation")
+    # Missing report BEFORE cleaning
+    log["missing_before"] = pd.DataFrame(
+        {
+            "Missing Values": df.isnull().sum(),
+            "Missing Percentage": df.isnull().mean() * 100,
+        }
+    ).sort_values("Missing Values", ascending=False)
 
-if os.path.exists(ORIGINAL_FILE):
+    # Mileage / price / year
+    df["milage"] = pd.to_numeric(
+        df["milage"].astype("string").str.extract(r"([\d,]+(?:\.\d+)?)")[0]
+        .str.replace(",", "", regex=False),
+        errors="coerce",
+    )
+    df["price"] = pd.to_numeric(
+        df["price"].astype("string").str.replace(r"[$,]", "", regex=True).str.strip(),
+        errors="coerce",
+    )
+    df["model_year"] = pd.to_numeric(df["model_year"], errors="coerce")
 
-    original_df = pd.read_csv(ORIGINAL_FILE)
+    # Engine capacity + horsepower
+    df["engine_capacity"] = pd.to_numeric(
+        df["engine"].astype("string").str.extract(r"(\d+(?:\.\d+)?)\s*L", expand=False),
+        errors="coerce",
+    )
+    df["horsepower"] = pd.to_numeric(
+        # NOTE: the notebook used r"(\d+)\s*HP", which on "300.0HP" captures only the "0".
+        # This version captures the full number (300.0).
+        df["engine"].astype("string").str.extract(r"(\d+(?:\.\d+)?)\s*HP", expand=False),
+        errors="coerce",
+    )
 
-    original_df = normalize_columns(original_df)
+    # Plain float columns (avoids nullable-Int64 issues when imputing medians)
+    for col in ["milage", "price", "model_year", "engine_capacity", "horsepower"]:
+        df[col] = df[col].astype("float64")
 
-    if "mileage" not in original_df.columns:
+    # Categorical missing values -> "Unknown"
+    for col in CATEGORICAL_COLUMNS:
+        df[col] = df[col].astype("string").str.strip()
+        df[col] = df[col].replace(["", "nan", "None", "?", "N/A"], pd.NA).fillna("Unknown").astype(str)
 
-        st.warning(
-            "Original dataset does not contain mileage."
+    # Drop rows without target price; median-impute numeric columns
+    df = df.dropna(subset=["price"]).copy()
+    log["rows_no_price_dropped"] = log["raw_rows"] - len(df)
+    for col in ["milage", "engine_capacity", "horsepower"]:
+        med = df[col].median()
+        if pd.notna(med):
+            df[col] = df[col].fillna(med)
+
+    # Duplicates
+    before = len(df)
+    df = df.drop_duplicates().copy()
+    log["duplicates_removed"] = before - len(df)
+
+    # IQR outlier capping (keep originals)
+    out_rows = []
+    for col in IQR_COLUMNS:
+        q1, q3, iqr, lower, upper, n_out = _detect_outliers(df, col)
+        df[col + "_original"] = df[col].copy()
+        df[col] = df[col].clip(lower=lower, upper=upper)
+        out_rows.append(
+            {"Column": LABELS.get(col, col), "Q1": q1, "Q3": q3, "IQR": iqr,
+             "Lower Limit": lower, "Upper Limit": upper, "Outliers Capped": n_out}
         )
+    log["outliers"] = pd.DataFrame(out_rows)
+    log["final_rows"] = len(df)
+    log["was_raw"] = True
+    return df.reset_index(drop=True), log
 
+
+def prepare_cleaned(df: pd.DataFrame):
+    """Light-touch preparation for an already cleaned CSV."""
+    df = df.copy()
+    for col in CATEGORICAL_COLUMNS:
+        if col in df:
+            df[col] = df[col].astype("string").fillna("Unknown").astype(str)
+    log = {"raw_rows": len(df), "final_rows": len(df), "was_raw": False,
+           "duplicates_removed": 0, "rows_no_price_dropped": 0}
+
+    # The notebook's horsepower regex returned 0 for every row. If the cleaned file has that
+    # problem and still contains the engine text, re-extract horsepower correctly.
+    if "engine" in df.columns and df["horsepower"].nunique() <= 1:
+        hp = pd.to_numeric(
+            df["engine"].astype("string").str.extract(r"(\d+(?:\.\d+)?)\s*HP", expand=False),
+            errors="coerce",
+        ).astype("float64")
+        if hp.notna().any():
+            df["horsepower"] = hp.fillna(hp.median())
+            log["hp_fixed"] = True
+    out_rows = []
+    for col in IQR_COLUMNS:
+        orig = col + "_original"
+        if orig in df.columns:
+            q1, q3, iqr, lower, upper, n_out = _detect_outliers(
+                df.assign(**{col: df[orig]}), col
+            )
+            out_rows.append(
+                {"Column": LABELS.get(col, col), "Q1": q1, "Q3": q3, "IQR": iqr,
+                 "Lower Limit": lower, "Upper Limit": upper, "Outliers Capped": n_out}
+            )
+    if out_rows:
+        log["outliers"] = pd.DataFrame(out_rows)
+    return df, log
+
+
+def looks_clean(df: pd.DataFrame) -> bool:
+    return {"engine_capacity", "horsepower"}.issubset(df.columns) and pd.api.types.is_numeric_dtype(df["price"])
+
+
+@st.cache_data(show_spinner="Loading and cleaning data…")
+def load_data(file_bytes: bytes | None, path_str: str | None):
+    import io
+    if file_bytes is not None:
+        raw = pd.read_csv(io.BytesIO(file_bytes))
     else:
-
-        original_df["mileage"] = numeric_convert(
-            original_df["mileage"]
-        )
-
-        preferred_keys = [
-            "name",
-            "model",
-            "model_year",
-            "fuel_type",
-            "engine",
-            "engine_capacity",
-            "horsepower",
-            "transmission",
-            "ext_col",
-            "int_col",
-            "accident",
-            "clean_title",
-            "selling_price"
-        ]
-
-        match_keys = [
-            col for col in preferred_keys
-            if col in df.columns
-            and col in original_df.columns
-        ]
-
-        if len(match_keys) < 3:
-
-            st.warning(
-                "Insufficient matching columns. "
-                "Actual mileage recovery was skipped."
-            )
-
-        else:
-
-            recovery_source = original_df[
-                match_keys + ["mileage"]
-            ].copy()
-
-            recovery_source = recovery_source.dropna(
-                subset=["mileage"]
-            )
-
-            for col in match_keys:
-
-                if col in [
-                    "model_year",
-                    "selling_price",
-                    "engine",
-                    "engine_capacity",
-                    "horsepower"
-                ]:
-
-                    df[col] = numeric_convert(df[col])
-
-                    recovery_source[col] = numeric_convert(
-                        recovery_source[col]
-                    )
-
-                else:
-
-                    df[col] = clean_text(df[col])
-
-                    recovery_source[col] = clean_text(
-                        recovery_source[col]
-                    )
-
-            def create_key(data):
-
-                return (
-                    data[match_keys]
-                    .astype("string")
-                    .fillna("__missing__")
-                    .agg("||".join, axis=1)
-                )
-
-            df["_recovery_key"] = create_key(df)
-
-            recovery_source["_recovery_key"] = create_key(
-                recovery_source
-            )
-
-            mileage_lookup = (
-                recovery_source
-                .groupby("_recovery_key")["mileage"]
-                .agg(lambda x: x.mode().iloc[0])
-            )
-
-            missing_before = int(
-                df["mileage"].isna().sum()
-            ) if "mileage" in df.columns else len(df)
-
-            if "mileage" not in df.columns:
-                df["mileage"] = np.nan
-
-            recovered_values = df["_recovery_key"].map(
-                mileage_lookup
-            )
-
-            df["mileage"] = df["mileage"].fillna(
-                recovered_values
-            )
-
-            recovered_count = (
-                missing_before -
-                int(df["mileage"].isna().sum())
-            )
-
-            df.drop(
-                columns=["_recovery_key"],
-                inplace=True
-            )
-
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Previously Missing",
-                missing_before
-            )
-
-            c2.metric(
-                "Successfully Recovered",
-                recovered_count
-            )
-
-            c3.metric(
-                "Still Missing",
-                int(df["mileage"].isna().sum())
-            )
-
-            st.success(
-                f"Recovered {recovered_count:,} actual mileage values."
-            )
-
-else:
-
-    st.warning(
-        "original_automobile.csv not found. "
-        "Mileage recovery is skipped. "
-        "Upload the original dataset to enable recovery."
-    )
-
-# Do not overwrite the source CSV on Streamlit Cloud.
-# The recovered values remain available in this dashboard session.
+        raw = pd.read_csv(path_str)
+    return clean_raw(raw) if not looks_clean(raw) else prepare_cleaned(raw)
 
 
-# ==========================================================
-# 6. SIDEBAR FILTERS
-# ==========================================================
-
-st.sidebar.title("🔎 Dashboard Filters")
-
-filtered_df = df.copy()
-
-if "fuel_type" in df.columns:
-
-    fuel_options = sorted(
-        df["fuel_type"].dropna().astype(str).unique()
-    )
-
-    selected_fuel = st.sidebar.multiselect(
-        "Select Fuel Type",
-        fuel_options,
-        default=fuel_options
-    )
-
-    filtered_df = filtered_df[
-        filtered_df["fuel_type"].astype(str).isin(
-            selected_fuel
-        )
+def find_default_file() -> str | None:
+    candidates = [
+        "Automobile_Sales_Analysis/data/processed/automobile_cleaned.csv",
+        "data/processed/automobile_cleaned.csv",
+        "automobile_cleaned.csv",
+        "used_cars.csv",
+        "data/used_cars.csv",
+        "/content/used_cars.csv",
     ]
+    for c in candidates:
+        for base in (HERE, Path.cwd()):
+            p = (base / c) if not c.startswith("/") else Path(c)
+            if p.exists():
+                return str(p)
+    return None
 
 
-if "transmission" in df.columns:
+def enrich(df: pd.DataFrame, use_capped: bool) -> pd.DataFrame:
+    """Derived columns (mileage category, price range, age) + capped/original toggle."""
+    df = df.copy()
+    if not use_capped:
+        for col in IQR_COLUMNS:
+            if col + "_original" in df.columns:
+                df[col] = df[col + "_original"]
 
-    transmission_options = sorted(
-        df["transmission"].dropna().astype(str).unique()
+    df["mileage_category"] = np.select(
+        [df["milage"] < 30000, df["milage"] < 70000],
+        ["Low Mileage", "Medium Mileage"],
+        default="High Mileage",
+    )
+    df["price_range"] = np.select(
+        [df["price"] < 25000, df["price"] < 50000, df["price"] < 100000],
+        ["Below 25K", "25K - 50K", "50K - 100K"],
+        default="Above 100K",
+    )
+    df["car_age"] = (CURRENT_YEAR - df["model_year"]).clip(lower=0)
+    return df
+
+
+# ----------------------------------------------------------------------------
+# UI HELPERS
+# ----------------------------------------------------------------------------
+def money(v, decimals=0):
+    return "–" if pd.isna(v) else f"${v:,.{decimals}f}"
+
+
+def section(title: str, subtitle: str | None = None):
+    st.markdown(f'<div class="sec">{title}</div>', unsafe_allow_html=True)
+    if subtitle:
+        st.markdown(f'<div class="sub">{subtitle}</div>', unsafe_allow_html=True)
+
+
+def kpi(label, value, sub="", idx=0):
+    return (
+        f'<div class="kpi" style="background:{GRADIENTS[idx % len(GRADIENTS)]}">'
+        f'<div class="kpi-label">{label}</div><div class="kpi-value">{value}</div>'
+        f'<div class="kpi-sub">{sub}</div></div>'
     )
 
-    selected_transmission = st.sidebar.multiselect(
-        "Select Transmission",
-        transmission_options,
-        default=transmission_options
-    )
 
-    filtered_df = filtered_df[
-        filtered_df["transmission"].astype(str).isin(
-            selected_transmission
-        )
-    ]
+def kpi_row(items):
+    cols = st.columns(len(items))
+    for i, (c, it) in enumerate(zip(cols, items)):
+        c.markdown(kpi(*it, idx=i), unsafe_allow_html=True)
 
 
-if "model_year" in df.columns:
-
-    years = df["model_year"].dropna()
-
-    if len(years) > 0:
-
-        min_year = int(years.min())
-        max_year = int(years.max())
-
-        if min_year < max_year:
-
-            year_range = st.sidebar.slider(
-                "Manufacturing Year",
-                min_year,
-                max_year,
-                (min_year, max_year)
+def category_cards(df, col, order=None, per_row=4):
+    """One card (own column) per category. No categories are merged."""
+    g = df.groupby(col, observed=True).agg(cars=("price", "size"), avg=("price", "mean"))
+    g = g.reindex(order).dropna(how="all") if order else g.sort_values("cars", ascending=False)
+    total = g["cars"].sum()
+    max_cars = g["cars"].max()
+    cats = list(g.index)
+    for start in range(0, len(cats), per_row):
+        cols = st.columns(per_row)
+        for j, cat in enumerate(cats[start:start + per_row]):
+            r = g.loc[cat]
+            pct = r["cars"] / total * 100
+            width = r["cars"] / max_cars * 100
+            cols[j].markdown(
+                f'<div class="cat" style="background:{GRADIENTS[(start + j) % len(GRADIENTS)]}">'
+                f'<div class="cat-name">{cat}</div>'
+                f'<div class="cat-count">{int(r["cars"]):,}</div>'
+                f'<div class="cat-meta">{pct:.1f}% of cars · avg {money(r["avg"])}</div>'
+                f'<div class="cat-bar"><div style="width:{width:.1f}%"></div></div></div>',
+                unsafe_allow_html=True,
             )
 
-            filtered_df = filtered_df[
-                filtered_df["model_year"].between(
-                    year_range[0],
-                    year_range[1]
-                )
-            ]
+
+def gradient_table(df, gradients=None, formats=None, max_height=430, max_rows=1000):
+    """Beautiful HTML table: gradient header + per-column colour gradients."""
+    shown = df.head(max_rows)
+    sty = shown.style.hide(axis="index")
+    if formats:
+        sty = sty.format(formats, na_rep="–")
+    for col, cmap in (gradients or {}).items():
+        if col in shown.columns and pd.api.types.is_numeric_dtype(shown[col]):
+            sty = sty.background_gradient(cmap=cmap, subset=[col])
+    html = re.sub(r">\s+<", "><", sty.to_html())
+    st.markdown(
+        f'<div class="tbl-wrap" style="max-height:{max_height}px">{html}</div>',
+        unsafe_allow_html=True,
+    )
+    if len(df) > max_rows:
+        st.caption(f"Showing first {max_rows:,} of {len(df):,} rows — see the Data Explorer tab for everything.")
 
 
-st.sidebar.divider()
+def style_fig(fig, height=400, legend=True):
+    fig.update_layout(
+        height=height,
+        template="plotly_white",
+        font=dict(family="Poppins, sans-serif", color=INK, size=12),
+        margin=dict(l=20, r=20, t=55, b=25),
+        title=dict(font=dict(size=16, color=INK), x=0.02),
+        showlegend=legend,
+        paper_bgcolor="#fff",
+        plot_bgcolor="#fff",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    return fig
 
-st.sidebar.metric("Total Vehicles", len(df))
 
-st.sidebar.metric(
-    "Filtered Vehicles",
-    len(filtered_df)
-)
+def chart(fig, **kw):
+    st.plotly_chart(style_fig(fig, **kw), theme=None, **STRETCH)
 
-if filtered_df.empty:
 
-    st.warning("No vehicles match selected filters.")
+def topn_slider(label, n, default=15, key=None):
+    if n <= 5:
+        return n
+    return st.slider(label, 5, n, min(default, n), key=key)
 
+
+def group_stats(df, by):
+    g = (
+        df.groupby(by, observed=True)
+        .agg(
+            Cars=("price", "size"),
+            Avg_Price=("price", "mean"),
+            Median_Price=("price", "median"),
+            Min_Price=("price", "min"),
+            Max_Price=("price", "max"),
+            Avg_Mileage=("milage", "mean"),
+            Avg_Horsepower=("horsepower", "mean"),
+        )
+        .reset_index()
+        .sort_values("Cars", ascending=False)
+    )
+    g["Share_%"] = g["Cars"] / g["Cars"].sum() * 100
+    g = g.rename(columns={**LABELS, "Avg_Price": "Avg Price", "Median_Price": "Median Price",
+                          "Min_Price": "Min Price", "Max_Price": "Max Price",
+                          "Avg_Mileage": "Avg Mileage", "Avg_Horsepower": "Avg HP",
+                          "Share_%": "Share %"})
+    return g[[by_label for by_label in [LABELS.get(by, by), "Cars", "Share %", "Avg Price", "Median Price",
+                                       "Min Price", "Max Price", "Avg Mileage", "Avg HP"]]]
+
+
+STAT_GRADIENTS = {
+    "Cars": "Blues", "Share %": "PuBu", "Avg Price": "YlOrRd", "Median Price": "Oranges",
+    "Min Price": "GnBu", "Max Price": "RdPu", "Avg Mileage": "BuPu", "Avg HP": "YlGn",
+}
+STAT_FORMATS = {
+    "Cars": "{:,.0f}", "Share %": "{:.2f}%", "Avg Price": "${:,.0f}", "Median Price": "${:,.0f}",
+    "Min Price": "${:,.0f}", "Max Price": "${:,.0f}", "Avg Mileage": "{:,.0f}", "Avg HP": "{:,.0f}",
+}
+
+CSS_COLOURS = {
+    "black": "#111827", "white": "#F3F4F6", "silver": "#C0C0C0", "gray": "#6B7280",
+    "grey": "#6B7280", "blue": "#2563EB", "red": "#DC2626", "green": "#16A34A",
+    "brown": "#78350F", "beige": "#D6C6A5", "gold": "#CA8A04", "yellow": "#FACC15",
+    "orange": "#F97316", "purple": "#7C3AED", "pink": "#EC4899", "tan": "#C2A878",
+    "maroon": "#7F1D1D", "burgundy": "#7F1D1D", "bronze": "#A16207", "graphite": "#374151",
+    "charcoal": "#374151", "ebony": "#1F2937", "teal": "#0D9488", "turquoise": "#14B8A6",
+    "cream": "#FEF3C7", "ivory": "#FFFBEB", "copper": "#B45309", "navy": "#1E3A8A",
+}
+
+
+def colour_hex(name: str) -> str:
+    for word in re.findall(r"[a-z]+", name.lower()):
+        if word in CSS_COLOURS:
+            return CSS_COLOURS[word]
+    return "#94A3B8"
+
+
+# ----------------------------------------------------------------------------
+# SIDEBAR — DATA SOURCE + FILTERS
+# ----------------------------------------------------------------------------
+with st.sidebar:
+    st.markdown(
+        '<div class="brand-box"><h2>Auto<span>Analytics</span></h2>'
+        "<p>Automobile Sales &amp; Price Analysis</p></div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown("### 📁 Data")
+    uploaded = st.file_uploader("Upload used_cars.csv or the cleaned CSV", type=["csv"])
+    use_capped = st.toggle(
+        "Use IQR-capped values", value=True,
+        help="ON = outliers in price, mileage and engine capacity are capped (as in the notebook). "
+             "OFF = original values.",
+    )
+
+default_path = find_default_file()
+if uploaded is None and default_path is None:
+    st.markdown(
+        '<div class="hero"><h1>🚗 Automobile Analytics Dashboard</h1>'
+        "<p>Upload your dataset in the sidebar to get started.</p></div>",
+        unsafe_allow_html=True,
+    )
+    st.info(
+        "No dataset found. Upload **used_cars.csv** (raw) or **automobile_cleaned.csv** in the sidebar, "
+        "or place one of them next to `streamlit_app.py`."
+    )
     st.stop()
 
+try:
+    base_df, load_log = load_data(uploaded.getvalue() if uploaded else None, default_path)
+except Exception as exc:  # noqa: BLE001
+    st.error(f"Could not read the dataset: {exc}")
+    st.stop()
 
-# ==========================================================
-# 7. BUSINESS SUMMARY / KPI CARDS
-# ==========================================================
+full_df = enrich(base_df, use_capped)
 
-st.header("📊 Overall Business Summary")
+with st.sidebar:
+    st.markdown("### 🎛️ Filters")
+    st.caption("Leave a filter empty to include every category.")
+    sel_brand = st.multiselect("Brand", sorted(full_df["brand"].unique()), placeholder="All brands")
+    sel_fuel = st.multiselect("Fuel type", sorted(full_df["fuel_type"].unique()), placeholder="All fuel types")
+    sel_trans = st.multiselect("Transmission", sorted(full_df["transmission"].unique()), placeholder="All transmissions")
+    sel_acc = st.multiselect("Accident history", sorted(full_df["accident"].unique()), placeholder="All")
+    sel_mil = st.multiselect("Mileage category", MILEAGE_ORDER, placeholder="All")
 
-total_vehicles = len(filtered_df)
+    y_lo, y_hi = int(full_df["model_year"].min()), int(full_df["model_year"].max())
+    year_rng = st.slider("Model year", y_lo, y_hi, (y_lo, y_hi)) if y_lo < y_hi else (y_lo, y_hi)
 
-average_price = filtered_df["selling_price"].mean()
+    p_lo, p_hi = int(full_df["price"].min()), int(full_df["price"].max())
+    price_rng = st.slider("Price (USD)", p_lo, p_hi, (p_lo, p_hi), step=max(1, (p_hi - p_lo) // 200)) if p_lo < p_hi else (p_lo, p_hi)
 
-median_price = filtered_df["selling_price"].median()
+df = full_df.copy()
+if sel_brand:
+    df = df[df["brand"].isin(sel_brand)]
+if sel_fuel:
+    df = df[df["fuel_type"].isin(sel_fuel)]
+if sel_trans:
+    df = df[df["transmission"].isin(sel_trans)]
+if sel_acc:
+    df = df[df["accident"].isin(sel_acc)]
+if sel_mil:
+    df = df[df["mileage_category"].isin(sel_mil)]
+df = df[df["model_year"].between(*year_rng) & df["price"].between(*price_rng)]
 
-maximum_price = filtered_df["selling_price"].max()
+with st.sidebar:
+    st.markdown("---")
+    st.markdown(f"**{len(df):,}** of **{len(full_df):,}** cars match")
 
-minimum_price = filtered_df["selling_price"].min()
-
-c1, c2, c3, c4 = st.columns(4)
-
-c1.metric(
-    "Total Vehicles",
-    f"{total_vehicles:,}"
+# ----------------------------------------------------------------------------
+# HERO
+# ----------------------------------------------------------------------------
+st.markdown(
+    f"""
+<div class="hero">
+  <h1>🚗 Automobile Analytics Dashboard</h1>
+  <p>Sales and price analysis across brands, fuel types, transmissions, model years and condition.</p>
+  <span class="pill">📦 {len(df):,} vehicles</span>
+  <span class="pill">🏷️ {df['brand'].nunique()} brands</span>
+  <span class="pill">⛽ {df['fuel_type'].nunique()} fuel types</span>
+  <span class="pill">⚙️ {df['transmission'].nunique()} transmissions</span>
+  <span class="pill">{'✂️ Outliers capped' if use_capped else '📏 Original values'}</span>
+</div>
+""",
+    unsafe_allow_html=True,
 )
 
-c2.metric(
-    "Average Price",
-    money(average_price)
-)
+if df.empty:
+    st.warning("No cars match the current filters. Loosen a filter in the sidebar.")
+    st.stop()
 
-c3.metric(
-    "Median Price",
-    money(median_price)
-)
+tabs = st.tabs([
+    "📊 Overview", "🏷️ Brands", "⛽ Fuel & Transmission", "📅 Year & Mileage",
+    "🛡️ Condition & Colours", "🔗 Correlation", "🧮 SQL Insights",
+    "🗂️ Data Explorer", "🧹 Data Quality",
+])
 
-c4.metric(
-    "Highest Price",
-    money(maximum_price)
-)
+# ============================================================================
+# TAB 1 — OVERVIEW
+# ============================================================================
+with tabs[0]:
+    section("Key Metrics")
+    kpi_row([
+        ("Total Automobiles", f"{len(df):,}", "Available records"),
+        ("Average Price", money(df["price"].mean()), "Average listed price"),
+        ("Median Price", money(df["price"].median()), "Middle listed price"),
+        ("Highest Price", money(df["price"].max()), "Most expensive listing"),
+        ("Average Mileage", f"{df['milage'].mean():,.0f} mi", "Average miles driven"),
+    ])
+    st.write("")
+    kpi_row([
+        ("Most Common Brand", df["brand"].mode()[0], f"{(df['brand'] == df['brand'].mode()[0]).sum():,} cars"),
+        ("Most Common Fuel", df["fuel_type"].mode()[0], f"{(df['fuel_type'] == df['fuel_type'].mode()[0]).sum():,} cars"),
+        ("Most Common Transmission", df["transmission"].mode()[0], f"{(df['transmission'] == df['transmission'].mode()[0]).sum():,} cars"),
+        ("Newest Model Year", f"{int(df['model_year'].max())}", "Latest model"),
+        ("Oldest Model Year", f"{int(df['model_year'].min())}", "Earliest model"),
+    ])
 
-st.divider()
+    section("Price Distribution", "How listing prices are spread, and how many cars sit in each price range.")
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        fig = px.histogram(df, x="price", nbins=40, marginal="box", color_discrete_sequence=["#6366F1"],
+                           labels={"price": "Price (USD)"}, title="Distribution of Automobile Prices")
+        fig.update_traces(marker_line_width=0.5, marker_line_color="#fff", selector=dict(type="histogram"))
+        chart(fig, height=430, legend=False)
+    with c2:
+        pr = df["price_range"].value_counts().reindex(PRICE_RANGE_ORDER).dropna().reset_index()
+        pr.columns = ["Price Range", "Cars"]
+        fig = px.bar(pr, x="Price Range", y="Cars", color="Price Range", text="Cars",
+                     color_discrete_sequence=PALETTE, title="Cars by Price Range")
+        fig.update_traces(textposition="outside")
+        chart(fig, height=430, legend=False)
 
+    section("Price Range Categories", "Each price range has its own card.")
+    category_cards(df, "price_range", order=PRICE_RANGE_ORDER)
 
-# ==========================================================
-# GRAPH 1: PRICE DISTRIBUTION
-# ==========================================================
-
-st.header("1. Automobile Selling Price Distribution")
-
-prices = filtered_df["selling_price"].dropna()
-
-fig, ax = plt.subplots(figsize=(11, 5))
-
-sns.histplot(
-    prices,
-    bins=30,
-    kde=len(prices) > 1,
-    ax=ax
-)
-
-ax.set_title(
-    "Distribution of Automobile Selling Prices",
-    fontsize=15,
-    fontweight="bold"
-)
-
-ax.set_xlabel("Selling Price (₹)")
-ax.set_ylabel("Number of Vehicles")
-
-plt.tight_layout()
-
-price_table = prices.describe().round(2).rename(
-    "Value"
-).reset_index()
-
-price_table.columns = ["Statistic", "Value"]
-
-show_chart(
-    fig,
-    price_table,
-    f"Average selling price: {money(prices.mean())}. "
-    f"Median selling price: {money(prices.median())}. "
-    "The histogram displays the distribution of vehicle prices."
-)
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 2: BRAND VS PRICE
-# ==========================================================
-
-st.header("2. Average Selling Price by Brand")
-
-if "name" in filtered_df.columns:
-
-    brand_df = filtered_df.copy()
-
-    brand_df["brand"] = brand_df["name"].apply(get_brand)
-
-    brand_table = (
-        brand_df.groupby("brand")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Median_Price=("selling_price", "median"),
-            Vehicle_Count=("selling_price", "count")
-        )
-        .sort_values(
-            "Average_Price",
-            ascending=False
-        )
-        .head(15)
-        .reset_index()
+    section("Summary Statistics")
+    desc = df[["price", "milage", "model_year", "engine_capacity", "horsepower"]].describe().T.reset_index()
+    desc.columns = ["Feature", "Count", "Mean", "Std", "Min", "25%", "50%", "75%", "Max"]
+    desc["Feature"] = desc["Feature"].map(lambda x: LABELS.get(x, x))
+    gradient_table(
+        desc,
+        gradients={c: g for c, g in zip(["Mean", "Std", "Min", "25%", "50%", "75%", "Max"],
+                                         ["YlOrRd", "Purples", "GnBu", "Blues", "Oranges", "PuRd", "YlGn"])},
+        formats={c: "{:,.2f}" for c in desc.columns if c != "Feature"} | {"Count": "{:,.0f}"},
+        max_height=300,
     )
 
-    fig, ax = plt.subplots(figsize=(11, 6))
-
-    sns.barplot(
-        data=brand_table,
-        x="Average_Price",
-        y="brand",
-        hue="brand",
-        legend=False,
-        ax=ax
-    )
-
-    ax.set_title("Top 15 Brands by Average Selling Price")
-    ax.set_xlabel("Average Selling Price (₹)")
-    ax.set_ylabel("Brand")
-
-    plt.tight_layout()
-
-    show_chart(
-        fig,
-        brand_table.round(2),
-        "This graph compares average automobile selling prices "
-        "across the top 15 brands."
-    )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 3: FUEL DISTRIBUTION
-# ==========================================================
-
-st.header("3. Vehicle Distribution by Fuel Type")
-
-if "fuel_type" in filtered_df.columns:
-
-    fuel_table = (
-        filtered_df["fuel_type"]
-        .value_counts()
-        .rename_axis("Fuel Type")
-        .reset_index(name="Vehicle Count")
-    )
-
-    fig, ax = plt.subplots(figsize=(8, 6))
-
-    ax.pie(
-        fuel_table["Vehicle Count"],
-        labels=fuel_table["Fuel Type"],
-        autopct="%1.1f%%",
-        startangle=90,
-        wedgeprops={"edgecolor": "white"}
-    )
-
-    ax.set_title("Fuel Type Distribution")
-
-    plt.tight_layout()
-
-    show_chart(
-        fig,
-        fuel_table,
-        "The pie chart displays the percentage distribution "
-        "of different fuel categories."
-    )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 4: FUEL TYPE VS PRICE
-# ==========================================================
-
-st.header("4. Average Selling Price by Fuel Type")
-
-if "fuel_type" in filtered_df.columns:
-
-    fuel_price = (
-        filtered_df.groupby("fuel_type")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Median_Price=("selling_price", "median"),
-            Vehicle_Count=("selling_price", "count")
-        )
-        .sort_values(
-            "Average_Price",
-            ascending=False
-        )
-        .reset_index()
-    )
-
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    sns.barplot(
-        data=fuel_price,
-        x="fuel_type",
-        y="Average_Price",
-        hue="fuel_type",
-        legend=False,
-        ax=ax
-    )
-
-    ax.set_title("Fuel Type vs Average Selling Price")
-    ax.set_xlabel("Fuel Type")
-    ax.set_ylabel("Average Price (₹)")
-
-    plt.xticks(rotation=25)
-
-    plt.tight_layout()
-
-    show_chart(
-        fig,
-        fuel_price.round(2),
-        "This graph compares the average prices of vehicles "
-        "across different fuel categories."
-    )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 5: TRANSMISSION VS PRICE
-# ==========================================================
-
-st.header("5. Transmission Type vs Selling Price")
-
-if "transmission" in filtered_df.columns:
-
-    transmission_table = (
-        filtered_df.groupby("transmission")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Median_Price=("selling_price", "median"),
-            Minimum_Price=("selling_price", "min"),
-            Maximum_Price=("selling_price", "max"),
-            Vehicle_Count=("selling_price", "count")
-        )
-        .reset_index()
-        .sort_values(
-            "Average_Price",
-            ascending=False
-        )
-    )
-
-    fig, ax = plt.subplots(figsize=(9, 5))
-
-    sns.barplot(
-        data=transmission_table,
-        x="transmission",
-        y="Average_Price",
-        hue="transmission",
-        legend=False,
-        ax=ax
-    )
-
-    ax.set_title("Average Price by Transmission Type")
-    ax.set_xlabel("Transmission")
-    ax.set_ylabel("Average Selling Price (₹)")
-
-    plt.tight_layout()
-
-    show_chart(
-        fig,
-        transmission_table.round(2),
-        "This graph compares the average selling prices "
-        "of different transmission categories."
-    )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 6: MODEL YEAR VS PRICE
-# ==========================================================
-
-st.header("6. Manufacturing Year vs Selling Price")
-
-if "model_year" in filtered_df.columns:
-
-    year_df = filtered_df.dropna(
-        subset=["model_year", "selling_price"]
-    )
-
-    year_table = (
-        year_df.groupby("model_year")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Vehicle_Count=("selling_price", "count")
-        )
-        .reset_index()
-        .sort_values("model_year")
-    )
-
-    if not year_table.empty:
-
-        fig, ax = plt.subplots(figsize=(11, 5))
-
-        sns.lineplot(
-            data=year_table,
-            x="model_year",
-            y="Average_Price",
-            marker="o",
-            linewidth=2,
-            ax=ax
-        )
-
-        ax.set_title(
-            "Manufacturing Year vs Average Selling Price"
-        )
-
-        ax.set_xlabel("Manufacturing Year")
-        ax.set_ylabel("Average Price (₹)")
-
-        plt.tight_layout()
-
-        show_chart(
-            fig,
-            year_table.round(2),
-            "This graph shows the relationship between "
-            "vehicle manufacturing year and average selling price."
-        )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 7: MILEAGE VS PRICE
-# ==========================================================
-
-st.header("7. Mileage vs Selling Price")
-
-if "mileage" in filtered_df.columns:
-
-    mileage_df = filtered_df.dropna(
-        subset=["mileage", "selling_price"]
-    ).copy()
-
-    mileage_df = mileage_df[
-        (mileage_df["mileage"] > 0) &
-        (mileage_df["selling_price"] > 0)
-    ]
+# ============================================================================
+# TAB 2 — BRANDS
+# ============================================================================
+with tabs[1]:
+    section("Brand Analysis", "Every brand is listed individually — nothing is grouped into 'Other'.")
+    n_brands = df["brand"].nunique()
+    topn = topn_slider("Brands to show in charts", n_brands, 15, key="brand_n")
+    stats = group_stats(df, "brand")
 
     c1, c2 = st.columns(2)
+    with c1:
+        top = stats.sort_values("Avg Price", ascending=False).head(topn)
+        fig = px.bar(top, x="Brand", y="Avg Price", color="Avg Price", color_continuous_scale="Viridis",
+                     title=f"Top {len(top)} Brands by Average Price", text_auto=".2s")
+        fig.update_layout(coloraxis_showscale=False)
+        chart(fig, height=430, legend=False)
+    with c2:
+        top = stats.head(topn)
+        fig = px.bar(top, x="Brand", y="Cars", color="Cars", color_continuous_scale="Sunsetdark",
+                     title=f"Top {len(top)} Brands by Number of Cars", text_auto=True)
+        fig.update_layout(coloraxis_showscale=False)
+        chart(fig, height=430, legend=False)
 
-    c1.metric(
-        "Valid Mileage Records",
-        len(mileage_df)
+    section("All Brands — Detailed Table")
+    gradient_table(stats, STAT_GRADIENTS, STAT_FORMATS, max_height=520)
+
+    section("Brand → Model Drill-down", "Pick a brand to see each of its models separately.")
+    brand_pick = st.selectbox("Brand", sorted(df["brand"].unique()), key="brand_pick")
+    sub = df[df["brand"] == brand_pick]
+    m_stats = group_stats(sub, "model")
+    c1, c2 = st.columns([2, 3])
+    with c1:
+        kpi_row([("Models", f"{sub['model'].nunique()}", brand_pick), ("Cars", f"{len(sub):,}", "in selection")])
+    with c2:
+        mt = m_stats.sort_values("Avg Price", ascending=False).head(topn_slider("Models to show", sub["model"].nunique(), 12, key="model_n"))
+        fig = px.bar(mt, x="Avg Price", y="Model", orientation="h", color="Avg Price",
+                     color_continuous_scale="Plasma", title=f"{brand_pick}: Average Price by Model")
+        fig.update_layout(coloraxis_showscale=False, yaxis=dict(autorange="reversed"))
+        chart(fig, height=max(320, 28 * len(mt) + 120), legend=False)
+    gradient_table(m_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=420)
+
+# ============================================================================
+# TAB 3 — FUEL & TRANSMISSION
+# ============================================================================
+with tabs[2]:
+    section("Fuel Types", "One card per fuel type.")
+    category_cards(df, "fuel_type")
+
+    c1, c2 = st.columns(2)
+    fuel_stats = group_stats(df, "fuel_type")
+    with c1:
+        fig = px.pie(fuel_stats, names="Fuel Type", values="Cars", hole=0.55,
+                     color_discrete_sequence=PALETTE, title="Distribution of Automobile Fuel Types")
+        fig.update_traces(textinfo="percent", textposition="inside",
+                          marker=dict(line=dict(color="#fff", width=2)))
+        chart(fig, height=430)
+    with c2:
+        fs = fuel_stats.sort_values("Avg Price", ascending=False)
+        fig = px.bar(fs, x="Fuel Type", y="Avg Price", color="Fuel Type", text_auto=".3s",
+                     color_discrete_sequence=PALETTE, title="Average Automobile Price by Fuel Type")
+        chart(fig, height=430, legend=False)
+    gradient_table(fuel_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=330)
+
+    section("Transmission", "Every transmission variant is kept as its own category.")
+    t_stats = group_stats(df, "transmission")
+    n_trans = len(t_stats)
+    topn_t = topn_slider("Transmissions to show in charts", n_trans, 12, key="trans_n")
+    c1, c2 = st.columns(2)
+    with c1:
+        tt = t_stats.head(topn_t)
+        fig = px.bar(tt, x="Cars", y="Transmission", orientation="h", color="Cars",
+                     color_continuous_scale="Tealgrn", title="Cars per Transmission", text_auto=True)
+        fig.update_layout(coloraxis_showscale=False, yaxis=dict(autorange="reversed"))
+        chart(fig, height=max(340, 30 * len(tt) + 120), legend=False)
+    with c2:
+        order = list(t_stats.head(topn_t)["Transmission"])
+        fig = px.box(df[df["transmission"].isin(order)], x="transmission", y="price", color="transmission",
+                     category_orders={"transmission": order}, color_discrete_sequence=PALETTE,
+                     labels={"transmission": "Transmission", "price": "Price (USD)"},
+                     title="Car Price Distribution by Transmission Type")
+        fig.update_xaxes(tickangle=-40)
+        chart(fig, height=max(340, 30 * len(order) + 120), legend=False)
+    gradient_table(t_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=460)
+
+# ============================================================================
+# TAB 4 — YEAR & MILEAGE
+# ============================================================================
+with tabs[3]:
+    section("Mileage Categories", "Low < 30,000 mi · Medium < 70,000 mi · High ≥ 70,000 mi")
+    category_cards(df, "mileage_category", order=MILEAGE_ORDER, per_row=3)
+
+    c1, c2 = st.columns(2)
+    m_stats = group_stats(df, "mileage_category")
+    m_stats["__o"] = m_stats["Mileage Category"].map({k: i for i, k in enumerate(MILEAGE_ORDER)})
+    m_stats = m_stats.sort_values("__o").drop(columns="__o")
+    with c1:
+        fig = px.bar(m_stats, x="Mileage Category", y="Cars", color="Mileage Category", text_auto=True,
+                     color_discrete_sequence=["#10B981", "#F59E0B", "#EF4444"], title="Cars by Mileage Category")
+        chart(fig, height=400, legend=False)
+    with c2:
+        fig = px.bar(m_stats, x="Mileage Category", y="Avg Price", color="Mileage Category", text_auto=".3s",
+                     color_discrete_sequence=["#10B981", "#F59E0B", "#EF4444"], title="Average Price by Mileage Category")
+        chart(fig, height=400, legend=False)
+    gradient_table(m_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=220)
+
+    section("Mileage vs Price")
+    sample = df.sample(min(len(df), 6000), random_state=7)
+    fig = px.scatter(sample, x="milage", y="price", color="fuel_type", opacity=0.6,
+                     color_discrete_sequence=PALETTE, hover_data=["brand", "model", "model_year"],
+                     labels={"milage": "Mileage (Miles)", "price": "Price (USD)", "fuel_type": "Fuel Type"},
+                     title="Relationship Between Mileage and Car Price")
+    chart(fig, height=470)
+    if len(df) > len(sample):
+        st.caption(f"Scatter shows a random sample of {len(sample):,} cars for speed.")
+
+    section("Model Year Analysis")
+    y_stats = (
+        df.groupby("model_year")
+        .agg(Cars=("price", "size"), Avg_Price=("price", "mean"), Avg_Mileage=("milage", "mean"))
+        .reset_index().sort_values("model_year")
+    )
+    c1, c2 = st.columns(2)
+    with c1:
+        fig = px.line(y_stats, x="model_year", y="Avg_Price", markers=True,
+                      labels={"model_year": "Manufacturing Year", "Avg_Price": "Average Price (USD)"},
+                      title="Average Car Price by Manufacturing Year", color_discrete_sequence=["#EC4899"])
+        fig.update_traces(line=dict(width=3), marker=dict(size=8))
+        chart(fig, height=420, legend=False)
+    with c2:
+        fig = px.bar(y_stats, x="model_year", y="Cars", color="Cars", color_continuous_scale="Purp",
+                     labels={"model_year": "Model Year"}, title="Vehicles by Model Year")
+        fig.update_layout(coloraxis_showscale=False)
+        chart(fig, height=420, legend=False)
+
+    yt = y_stats.sort_values("model_year", ascending=False).rename(
+        columns={"model_year": "Model Year", "Avg_Price": "Avg Price", "Avg_Mileage": "Avg Mileage"})
+    yt["Model Year"] = yt["Model Year"].astype(int).astype(str)
+    gradient_table(yt, {"Cars": "Blues", "Avg Price": "YlOrRd", "Avg Mileage": "BuPu"},
+                   {"Cars": "{:,.0f}", "Avg Price": "${:,.0f}", "Avg Mileage": "{:,.0f}"}, max_height=420)
+
+# ============================================================================
+# TAB 5 — CONDITION & COLOURS
+# ============================================================================
+with tabs[4]:
+    section("Accident History", "One card per accident-history category.")
+    category_cards(df, "accident", per_row=3)
+    a_stats = group_stats(df, "accident")
+    c1, c2 = st.columns(2)
+    with c1:
+        fig = px.pie(a_stats, names="Accident History", values="Cars", hole=0.55,
+                     color_discrete_sequence=PALETTE, title="Accident History Distribution")
+        fig.update_traces(marker=dict(line=dict(color="#fff", width=2)))
+        chart(fig, height=400)
+    with c2:
+        fig = px.bar(a_stats, x="Accident History", y="Avg Price", color="Accident History", text_auto=".3s",
+                     color_discrete_sequence=PALETTE, title="Average Price by Accident History")
+        chart(fig, height=400, legend=False)
+    gradient_table(a_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=260)
+
+    section("Clean Title", "One card per title status.")
+    category_cards(df, "clean_title", per_row=3)
+    gradient_table(group_stats(df, "clean_title"), STAT_GRADIENTS, STAT_FORMATS, max_height=240)
+
+    section("Exterior & Interior Colours", "Each colour is its own row and bar; the bars use the colour itself where it can be recognised.")
+    c1, c2 = st.columns(2)
+    for holder, col, title in [(c1, "ext_col", "Exterior Colour"), (c2, "int_col", "Interior Colour")]:
+        with holder:
+            cs = group_stats(df, col)
+            k = topn_slider(f"{title}s to show in chart", len(cs), 12, key=f"{col}_n")
+            top = cs.head(k)
+            fig = px.bar(top, x="Cars", y=title, orientation="h", text_auto=True,
+                         color=title, color_discrete_map={n: colour_hex(n) for n in top[title]},
+                         title=f"Cars by {title}")
+            fig.update_traces(marker_line_color="#CBD5E1", marker_line_width=1)
+            fig.update_layout(yaxis=dict(autorange="reversed"))
+            chart(fig, height=max(340, 30 * len(top) + 120), legend=False)
+            gradient_table(cs, STAT_GRADIENTS, STAT_FORMATS, max_height=380)
+
+# ============================================================================
+# TAB 6 — CORRELATION
+# ============================================================================
+with tabs[5]:
+    section("Correlation Between Automobile Features")
+    num_cols = ["price", "milage", "model_year", "engine_capacity", "horsepower"]
+    corr = df[num_cols].corr()
+    corr.index = [LABELS.get(c, c) for c in corr.index]
+    corr.columns = [LABELS.get(c, c) for c in corr.columns]
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        fig = px.imshow(corr, text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1, aspect="auto",
+                        title="Correlation Heatmap")
+        chart(fig, height=480, legend=False)
+    with c2:
+        st.markdown("&nbsp;")
+        ct = corr.reset_index().rename(columns={"index": "Feature"})
+        gradient_table(ct, {c: "RdBu_r" for c in corr.columns}, {c: "{:.2f}" for c in corr.columns}, max_height=330)
+        pc = corr["Price"].drop("Price").sort_values(key=abs, ascending=False)
+        st.markdown(f"**Strongest link to price:** {pc.index[0]} ({pc.iloc[0]:+.2f})")
+
+    c1, c2 = st.columns(2)
+    sample = df.sample(min(len(df), 6000), random_state=3)
+    with c1:
+        fig = px.scatter(sample, x="horsepower", y="price", color="fuel_type", opacity=0.6,
+                         color_discrete_sequence=PALETTE, title="Horsepower vs Price",
+                         labels={"horsepower": "Horsepower", "price": "Price (USD)", "fuel_type": "Fuel Type"})
+        chart(fig, height=420)
+    with c2:
+        fig = px.scatter(sample, x="engine_capacity", y="price", color="fuel_type", opacity=0.6,
+                         color_discrete_sequence=PALETTE, title="Engine Capacity vs Price",
+                         labels={"engine_capacity": "Engine Capacity (L)", "price": "Price (USD)", "fuel_type": "Fuel Type"})
+        chart(fig, height=420)
+
+# ============================================================================
+# TAB 7 — SQL INSIGHTS (the 8 notebook queries, run on the filtered data)
+# ============================================================================
+with tabs[6]:
+    section("SQL Insights", "The notebook's SQLite queries, executed live on the currently filtered data (table: automobiles).")
+
+    @st.cache_resource(show_spinner=False)
+    def _make_conn(frame_bytes_key: int, _frame: pd.DataFrame):
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        _frame.to_sql("automobiles", conn, index=False, if_exists="replace")
+        return conn
+
+    sql_df = df.copy()
+    for c in sql_df.columns:
+        if sql_df[c].dtype == "object" or str(sql_df[c].dtype).startswith("string"):
+            sql_df[c] = sql_df[c].astype(str)
+    conn = _make_conn(int(pd.util.hash_pandas_object(sql_df[["price", "milage", "model_year"]], index=False).sum() % (2**31)) ^ len(sql_df), sql_df)
+
+    queries = {
+        "Query 1 — Total Automobiles": (
+            "SELECT COUNT(*) AS total_automobiles FROM automobiles;", {}),
+        "Query 2 — Average Price by Brand": (
+            "SELECT brand, ROUND(AVG(price), 2) AS average_price, COUNT(*) AS total_cars "
+            "FROM automobiles GROUP BY brand ORDER BY average_price DESC;",
+            {"average_price": "YlOrRd", "total_cars": "Blues"}),
+        "Query 3 — Top 10 Expensive Cars": (
+            "SELECT brand, model, model_year, price, milage FROM automobiles ORDER BY price DESC LIMIT 10;",
+            {"price": "YlOrRd", "milage": "BuPu"}),
+        "Query 4 — Average Price by Fuel": (
+            "SELECT fuel_type, ROUND(AVG(price), 2) AS average_price, COUNT(*) AS total_cars "
+            "FROM automobiles GROUP BY fuel_type ORDER BY average_price DESC;",
+            {"average_price": "YlOrRd", "total_cars": "Blues"}),
+        "Query 5 — Transmission Analysis": (
+            "SELECT transmission, COUNT(*) AS total_cars, ROUND(AVG(price), 2) AS average_price "
+            "FROM automobiles GROUP BY transmission ORDER BY total_cars DESC;",
+            {"average_price": "YlOrRd", "total_cars": "Blues"}),
+        "Query 6 — Highest Mileage Cars": (
+            "SELECT brand, model, milage, price, model_year FROM automobiles ORDER BY milage DESC LIMIT 10;",
+            {"milage": "BuPu", "price": "YlOrRd"}),
+        "Query 7 — Average Price by Year": (
+            "SELECT model_year, ROUND(AVG(price), 2) AS average_price, COUNT(*) AS total_cars "
+            "FROM automobiles GROUP BY model_year ORDER BY model_year DESC;",
+            {"average_price": "YlOrRd", "total_cars": "Blues"}),
+        "Query 8 — Accident Analysis": (
+            "SELECT accident, COUNT(*) AS total_cars, ROUND(AVG(price), 2) AS average_price "
+            "FROM automobiles GROUP BY accident ORDER BY total_cars DESC;",
+            {"average_price": "YlOrRd", "total_cars": "Blues"}),
+    }
+    names = list(queries)
+    for i in range(0, len(names), 2):
+        cols = st.columns(2)
+        for holder, name in zip(cols, names[i:i + 2]):
+            sql, grads = queries[name]
+            with holder:
+                st.markdown(f"**{name}**")
+                with st.expander("View SQL"):
+                    st.code(sql, language="sql")
+                res = pd.read_sql_query(sql, conn)
+                if "model_year" in res.columns:
+                    res["model_year"] = res["model_year"].astype(int).astype(str)
+                gradient_table(res, grads, {c: ("{:,.2f}" if "price" in c and c != "price" else "{:,.0f}") for c in res.select_dtypes("number").columns},
+                               max_height=340)
+
+    section("Run Your Own Query", "Read-only — SELECT statements on the table `automobiles`.")
+    cols_hint = ", ".join(sql_df.columns)
+    st.caption(f"Columns: {cols_hint}")
+    user_sql = st.text_area(
+        "SQL", "SELECT brand, fuel_type, COUNT(*) AS cars, ROUND(AVG(price),0) AS avg_price\n"
+                "FROM automobiles\nGROUP BY brand, fuel_type\nORDER BY cars DESC\nLIMIT 25;",
+        height=140, label_visibility="collapsed")
+    if st.button("▶ Run query"):
+        if not re.match(r"^\s*(select|with)\b", user_sql, re.I) or ";" in user_sql.strip().rstrip(";"):
+            st.error("Only a single SELECT statement is allowed.")
+        else:
+            try:
+                out = pd.read_sql_query(user_sql, conn)
+                gradient_table(out, {c: "YlGnBu" for c in out.select_dtypes("number").columns}, max_height=420)
+                st.download_button("⬇ Download result", out.to_csv(index=False), "query_result.csv", "text/csv")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Query failed: {exc}")
+
+# ============================================================================
+# TAB 8 — DATA EXPLORER
+# ============================================================================
+with tabs[7]:
+    section("Data Explorer", "Search, choose columns, sort and download the filtered data.")
+    c1, c2, c3 = st.columns([3, 2, 2])
+    q = c1.text_input("🔎 Search brand, model, fuel type, colour…", "")
+    sort_col = c2.selectbox("Sort by", ["price", "milage", "model_year", "horsepower", "engine_capacity"],
+                            format_func=lambda c: LABELS.get(c, c))
+    asc = c3.radio("Order", ["Descending", "Ascending"], horizontal=True) == "Ascending"
+
+    default_cols = ["brand", "model", "model_year", "price", "milage", "fuel_type", "transmission",
+                    "engine_capacity", "horsepower", "accident", "clean_title", "ext_col", "int_col",
+                    "mileage_category", "price_range"]
+    show_cols = st.multiselect("Columns", [c for c in df.columns if not c.endswith("_original")],
+                               default=[c for c in default_cols if c in df.columns],
+                               format_func=lambda c: LABELS.get(c, c))
+    view = df
+    if q.strip():
+        mask = np.zeros(len(view), dtype=bool)
+        for c in ["brand", "model", "fuel_type", "transmission", "ext_col", "int_col", "accident"]:
+            mask |= view[c].astype(str).str.contains(q.strip(), case=False, regex=False).values
+        view = view[mask]
+    view = view.sort_values(sort_col, ascending=asc)
+    st.markdown(f"**{len(view):,}** matching vehicles")
+    n_rows = st.slider("Rows to display", 50, min(5000, max(100, len(view))), min(500, max(50, len(view))), step=50) if len(view) > 100 else len(view)
+    table = view[show_cols].head(n_rows).rename(columns=LABELS)
+    grads = {"Price": "YlOrRd", "Mileage": "BuPu", "Model Year": "GnBu",
+             "Horsepower": "YlGn", "Engine Capacity (L)": "PuRd"}
+    fmts = {"Price": "${:,.0f}", "Mileage": "{:,.0f}", "Model Year": "{:.0f}",
+            "Horsepower": "{:,.0f}", "Engine Capacity (L)": "{:.1f}"}
+    sty = table.style
+    for c, cm in grads.items():
+        if c in table.columns:
+            sty = sty.background_gradient(cmap=cm, subset=[c])
+    sty = sty.format({k: v for k, v in fmts.items() if k in table.columns})
+    st.dataframe(sty, height=560, hide_index=True, **STRETCH)
+    st.download_button("⬇ Download filtered data (CSV)", view[show_cols].to_csv(index=False),
+                       "automobile_filtered.csv", "text/csv")
+
+# ============================================================================
+# TAB 9 — DATA QUALITY
+# ============================================================================
+with tabs[8]:
+    section("Data Quality Report")
+    kpi_row([
+        ("Raw Rows", f"{load_log.get('raw_rows', len(base_df)):,}", "Before cleaning"),
+        ("Rows Without Price Dropped", f"{load_log.get('rows_no_price_dropped', 0):,}", "Target price missing"),
+        ("Duplicates Removed", f"{load_log.get('duplicates_removed', 0):,}", "Exact duplicate records"),
+        ("Final Rows", f"{load_log.get('final_rows', len(base_df)):,}", "Cleaned dataset"),
+        ("Missing Values Left", f"{int(base_df[[c for c in base_df.columns if not c.endswith('_original')]].isnull().sum().sum()):,}", "After cleaning"),
+    ])
+
+    st.info(
+        "ℹ️ **Horsepower fix:** the notebook's regex `(\\d+)\\s*HP` read engine text like `300.0HP` as `0` "
+        "for every car. This dashboard uses `(\\d+(?:\\.\\d+)?)\\s*HP`, so horsepower (and its correlation "
+        "with price) now reflects the real values."
     )
 
-    c2.metric(
-        "Missing Mileage Records",
-        int(filtered_df["mileage"].isna().sum())
-    )
-
-    if len(mileage_df) >= 2:
-
-        fig, ax = plt.subplots(figsize=(11, 6))
-
-        sns.scatterplot(
-            data=mileage_df,
-            x="mileage",
-            y="selling_price",
-            alpha=0.55,
-            s=55,
-            ax=ax
-        )
-
-        ax.set_title("Mileage vs Automobile Selling Price")
-        ax.set_xlabel("Mileage (Original Dataset Unit)")
-        ax.set_ylabel("Selling Price (₹)")
-
-        plt.tight_layout()
-
-        mileage_corr = mileage_df[
-            ["mileage", "selling_price"]
-        ].corr().iloc[0, 1]
-
-        mileage_table = mileage_df[
-            ["mileage", "selling_price"]
-        ].describe().round(2).reset_index()
-
-        show_chart(
-            fig,
-            mileage_table,
-            f"Mileage and selling price correlation: "
-            f"{mileage_corr:.3f}. This indicates the strength "
-            "and direction of their linear relationship."
-        )
-
-        st.metric(
-            "Mileage vs Price Correlation",
-            f"{mileage_corr:.3f}"
-        )
-
-        columns = [
-            col for col in [
-                "name",
-                "model",
-                "model_year",
-                "mileage",
-                "selling_price"
-            ]
-            if col in mileage_df.columns
-        ]
-
-        show_table(
-            mileage_df[columns].head(100),
-            "Mileage Supporting Vehicle Records"
-        )
-
-    else:
-
-        st.warning(
-            "Not enough valid mileage records to generate "
-            "a meaningful graph. Check the original dataset."
-        )
-
-else:
-
-    st.warning("Mileage column not found.")
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 8: HORSEPOWER VS PRICE
-# ==========================================================
-
-st.header("8. Horsepower vs Selling Price")
-
-if "horsepower" in filtered_df.columns:
-
-    hp_df = filtered_df.dropna(
-        subset=["horsepower", "selling_price"]
-    ).copy()
-
-    hp_df = hp_df[
-        (hp_df["horsepower"] > 0) &
-        (hp_df["selling_price"] > 0)
-    ]
-
-    if len(hp_df) >= 2:
-
-        fig, ax = plt.subplots(figsize=(11, 6))
-
-        sns.scatterplot(
-            data=hp_df,
-            x="horsepower",
-            y="selling_price",
-            alpha=0.55,
-            s=55,
-            ax=ax
-        )
-
-        ax.set_title("Horsepower vs Selling Price")
-        ax.set_xlabel("Horsepower")
-        ax.set_ylabel("Selling Price (₹)")
-
-        plt.tight_layout()
-
-        hp_corr = hp_df[
-            ["horsepower", "selling_price"]
-        ].corr().iloc[0, 1]
-
-        hp_table = hp_df[
-            ["horsepower", "selling_price"]
-        ].describe().round(2).reset_index()
-
-        show_chart(
-            fig,
-            hp_table,
-            f"Horsepower and selling price correlation: "
-            f"{hp_corr:.3f}. This analysis explores the "
-            "relationship between vehicle power and price."
-        )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 9: ENGINE CAPACITY VS PRICE
-# ==========================================================
-
-st.header("9. Engine Capacity vs Selling Price")
-
-if "engine_capacity" in filtered_df.columns:
-
-    engine_df = filtered_df.dropna(
-        subset=["engine_capacity", "selling_price"]
-    ).copy()
-
-    engine_df = engine_df[
-        (engine_df["engine_capacity"] > 0) &
-        (engine_df["selling_price"] > 0)
-    ]
-
-    if len(engine_df) >= 2:
-
-        fig, ax = plt.subplots(figsize=(11, 6))
-
-        sns.scatterplot(
-            data=engine_df,
-            x="engine_capacity",
-            y="selling_price",
-            alpha=0.55,
-            s=55,
-            ax=ax
-        )
-
-        ax.set_title("Engine Capacity vs Selling Price")
-        ax.set_xlabel("Engine Capacity (CC)")
-        ax.set_ylabel("Selling Price (₹)")
-
-        plt.tight_layout()
-
-        engine_corr = engine_df[
-            ["engine_capacity", "selling_price"]
-        ].corr().iloc[0, 1]
-
-        engine_table = engine_df[
-            ["engine_capacity", "selling_price"]
-        ].describe().round(2).reset_index()
-
-        show_chart(
-            fig,
-            engine_table,
-            f"Engine capacity and selling price correlation: "
-            f"{engine_corr:.3f}. This examines the relationship "
-            "between engine size and vehicle value."
-        )
-
-st.divider()
-
-
-# ==========================================================
-# GRAPH 10: ACCIDENT HISTORY VS PRICE
-# ==========================================================
-
-st.header("10. Accident History vs Selling Price")
-
-if "accident" in filtered_df.columns:
-
-    accident_df = filtered_df.dropna(
-        subset=["accident", "selling_price"]
-    ).copy()
-
-    accident_table = (
-        accident_df.groupby("accident")
-        .agg(
-            Average_Price=("selling_price", "mean"),
-            Median_Price=("selling_price", "median"),
-            Vehicle_Count=("selling_price", "count")
-        )
-        .reset_index()
-        .sort_values(
-            "Average_Price",
-            ascending=False
-        )
-    )
-
-    if not accident_table.empty:
-
-        fig, ax = plt.subplots(figsize=(10, 5))
-
-        sns.barplot(
-            data=accident_table,
-            x="accident",
-            y="Average_Price",
-            hue="accident",
-            legend=False,
-            ax=ax
-        )
-
-        ax.set_title(
-            "Accident History vs Average Selling Price"
-        )
-
-        ax.set_xlabel("Accident History")
-        ax.set_ylabel("Average Selling Price (₹)")
-
-        plt.xticks(rotation=20)
-
-        plt.tight_layout()
-
-        show_chart(
-            fig,
-            accident_table.round(2),
-            "This graph compares average vehicle prices "
-            "across the accident-history categories."
-        )
-
-st.divider()
-
-
-# ==========================================================
-# 11. CORRELATION HEATMAP
-# ==========================================================
-
-st.header("📈 Numerical Correlation Analysis")
-
-numeric_data = filtered_df.select_dtypes(
-    include=np.number
-)
-
-if numeric_data.shape[1] >= 2:
-
-    correlation_matrix = numeric_data.corr()
-
-    fig, ax = plt.subplots(figsize=(12, 8))
-
-    sns.heatmap(
-        correlation_matrix,
-        annot=True,
-        cmap="coolwarm",
-        fmt=".2f",
-        linewidths=0.5,
-        ax=ax
-    )
-
-    ax.set_title(
-        "Automobile Feature Correlation Matrix"
-    )
-
-    plt.tight_layout()
-
-    st.pyplot(fig, use_container_width=True)
-
-    plt.close(fig)
-
-    show_table(
-        correlation_matrix.round(3).reset_index(),
-        "Correlation Matrix Table"
-    )
-
-
-# ==========================================================
-# 12. COMPLETE DATASET TABLE
-# ==========================================================
-
-st.divider()
-
-st.header("📋 Complete Automobile Dataset")
-
-st.write(
-    "Explore the automobile dataset after applying filters."
-)
-
-st.dataframe(
-    filtered_df,
-    use_container_width=True,
-    height=450
-)
-
-st.download_button(
-    label="⬇️ Download Filtered Dataset",
-    data=filtered_df.to_csv(index=False).encode("utf-8"),
-    file_name="automobile_filtered_data.csv",
-    mime="text/csv"
-)
-
-
-# ==========================================================
-# 13. FINAL PROJECT SUMMARY
-# ==========================================================
-
-st.divider()
-
-st.header("📝 Project Summary")
-
-c1, c2, c3 = st.columns(3)
-
-c1.metric(
-    "Vehicles Analyzed",
-    f"{len(filtered_df):,}"
-)
-
-c2.metric(
-    "Average Selling Price",
-    money(filtered_df["selling_price"].mean())
-)
-
-c3.metric(
-    "Median Selling Price",
-    money(filtered_df["selling_price"].median())
-)
-
-st.markdown("""
-### Key Areas of Analysis
-
-1. Automobile selling price distribution
-2. Brand-wise price comparison
-3. Fuel type distribution
-4. Fuel type and selling price comparison
-5. Transmission and selling price comparison
-6. Manufacturing year trends
-7. Mileage and selling price relationship
-8. Horsepower and selling price relationship
-9. Engine capacity and selling price relationship
-10. Accident history and selling price comparison
-
-The dashboard provides a comprehensive overview of
-automobile pricing and vehicle characteristics.
-""")
-
-st.success(
-    "Automobile Sales Analysis Dashboard Loaded Successfully!"
-)
-
-st.caption(
-    "Automobile Sales and Price Analysis | Data Analytics Project"
+    c1, c2 = st.columns(2)
+    with c1:
+        section("Missing Values — Before Cleaning")
+        if "missing_before" in load_log:
+            mb = load_log["missing_before"].reset_index().rename(columns={"index": "Column"})
+            fig = px.bar(mb, x="Column", y="Missing Values", color="Missing Values",
+                         color_continuous_scale="Reds", title="Missing Values Before Data Cleaning")
+            fig.update_layout(coloraxis_showscale=False)
+            fig.update_xaxes(tickangle=-40)
+            chart(fig, height=380, legend=False)
+            gradient_table(mb, {"Missing Values": "Reds", "Missing Percentage": "OrRd"},
+                           {"Missing Values": "{:,.0f}", "Missing Percentage": "{:.2f}%"}, max_height=360)
+        else:
+            st.info("An already-cleaned file was loaded, so the 'before cleaning' report isn't available. "
+                    "Upload the raw used_cars.csv to see it.")
+    with c2:
+        section("Missing Values — After Cleaning")
+        data_cols = [c for c in base_df.columns if not c.endswith("_original")]
+        ma = pd.DataFrame({"Column": data_cols,
+                           "Missing Values": base_df[data_cols].isnull().sum().values,
+                           "Missing Percentage": base_df[data_cols].isnull().mean().values * 100})
+        gradient_table(ma, {"Missing Values": "Greens", "Missing Percentage": "BuGn"},
+                       {"Missing Values": "{:,.0f}", "Missing Percentage": "{:.2f}%"}, max_height=560)
+
+    if "outliers" in load_log:
+        section("IQR Outlier Detection", "Q1 − 1.5·IQR to Q3 + 1.5·IQR; values outside are capped when 'Use IQR-capped values' is on.")
+        ol = load_log["outliers"]
+        gradient_table(ol, {"Outliers Capped": "Reds", "IQR": "Purples", "Upper Limit": "Oranges", "Lower Limit": "Blues"},
+                       {c: "{:,.2f}" for c in ["Q1", "Q3", "IQR", "Lower Limit", "Upper Limit"]} | {"Outliers Capped": "{:,.0f}"},
+                       max_height=220)
+        c1, c2, c3 = st.columns(3)
+        for holder, col, colour in zip([c1, c2, c3], IQR_COLUMNS, ["#6366F1", "#EC4899", "#14B8A6"]):
+            with holder:
+                orig = base_df[col + "_original"] if col + "_original" in base_df else base_df[col]
+                fig = go.Figure()
+                fig.add_trace(go.Box(y=orig, name="Original", marker_color=colour, boxmean=True))
+                fig.add_trace(go.Box(y=base_df[col], name="Capped", marker_color="#94A3B8", boxmean=True))
+                fig.update_layout(title=f"{LABELS[col]} Outliers")
+                chart(fig, height=380, legend=False)
+
+    section("Data Types")
+    dt = pd.DataFrame({"Column": base_df.columns, "Type": base_df.dtypes.astype(str).values,
+                       "Unique Values": [base_df[c].nunique() for c in base_df.columns]})
+    gradient_table(dt, {"Unique Values": "YlGnBu"}, {"Unique Values": "{:,.0f}"}, max_height=360)
+
+st.markdown(
+    f'<div style="text-align:center;color:#6b7194;font-size:.8rem;margin-top:30px">'
+    f"Automobile Sales &amp; Price Analysis · built with Streamlit &amp; Plotly</div>",
+    unsafe_allow_html=True,
 )
