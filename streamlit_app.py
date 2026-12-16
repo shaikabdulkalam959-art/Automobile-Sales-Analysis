@@ -1,6 +1,5 @@
 
 import os
-import re
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -31,10 +30,11 @@ ORIGINAL_FILE = os.path.join(
 )
 
 # ==========================================================
-# 2. HELPER FUNCTIONS
+# 2. CUSTOM HELPER FUNCTIONS
 # ==========================================================
 
 def normalize_columns(data):
+
     data.columns = [
         str(c).strip().lower().replace(" ", "_")
         for c in data.columns
@@ -48,11 +48,11 @@ def normalize_columns(data):
         "year": "model_year",
         "fuel": "fuel_type",
         "engine_cc": "engine_capacity",
-        "max_power": "horsepower",
-        "owner": "accident"
+        "max_power": "horsepower"
     }
 
     for old, new in aliases.items():
+
         if old in data.columns and new not in data.columns:
             data.rename(columns={old: new}, inplace=True)
 
@@ -60,6 +60,7 @@ def normalize_columns(data):
 
 
 def numeric_convert(series):
+
     return pd.to_numeric(
         series.astype("string")
         .str.replace(",", "", regex=False)
@@ -69,6 +70,7 @@ def numeric_convert(series):
 
 
 def clean_text(series):
+
     return (
         series.astype("string")
         .str.strip()
@@ -78,16 +80,28 @@ def clean_text(series):
 
 
 def money(value):
+
     if pd.isna(value):
         return "N/A"
+
     return f"₹{value:,.0f}"
 
 
+def get_brand(name):
+
+    if pd.isna(name):
+        return "Unknown"
+
+    return str(name).strip().split()[0]
+
+
 def show_table(data, title="Supporting Data Table"):
+
     st.subheader(title)
 
     if data.empty:
         st.info("No records available.")
+
     else:
         st.dataframe(
             data,
@@ -97,44 +111,62 @@ def show_table(data, title="Supporting Data Table"):
 
 
 def show_chart(fig, data, analysis):
+
     st.pyplot(fig, use_container_width=True)
+
     plt.close(fig)
 
     st.markdown("**📌 Graph Analysis**")
+
     st.write(analysis)
 
     show_table(data)
 
 
-def get_brand(name):
-    if pd.isna(name):
-        return "Unknown"
-    return str(name).strip().split()[0]
+def clean_figure():
+
+    return plt.subplots(figsize=(11, 6))
 
 
 # ==========================================================
-# 3. LOAD CLEANED DATASET
+# 3. DASHBOARD HEADER
 # ==========================================================
 
 st.title("🚗 Automobile Sales and Price Analysis")
 
 st.markdown("""
-Explore automobile pricing, mileage, vehicle brands,
-fuel preferences, engine specifications and vehicle condition.
+### Complete Exploratory Data Analysis Dashboard
+
+Analyze automobile prices, brands, mileage, fuel types,
+transmission systems, vehicle conditions and specifications.
+
+This dashboard provides interactive visualizations,
+statistical summaries and detailed supporting tables.
 """)
 
 st.divider()
 
-if not os.path.exists(automobile_cleaned (1).csv):
+
+# ==========================================================
+# 4. LOAD CLEANED DATASET
+# ==========================================================
+
+if not os.path.exists(CLEANED_FILE):
+
     st.error(
-        "Cleaned dataset not found: automobile_cleaned (1).csv"
+        "automobile_cleaned (1).csv was not found. "
+        "Check your GitHub repository."
     )
+
     st.stop()
 
-df = pd.read_csv(automobile_cleaned (1).csv)
+
+df = pd.read_csv(CLEANED_FILE)
+
 df = normalize_columns(df)
 
 # Convert numerical columns
+
 numeric_columns = [
     "selling_price",
     "model_year",
@@ -147,23 +179,29 @@ numeric_columns = [
 ]
 
 for col in numeric_columns:
+
     if col in df.columns:
+
         df[col] = numeric_convert(df[col])
 
-# Remove invalid selling prices
-if "selling_price" not in df.columns:
-    st.error("selling_price column is missing.")
-    st.stop()
 
 df = df.replace([np.inf, -np.inf], np.nan)
+
+if "selling_price" not in df.columns:
+
+    st.error("Selling price column is missing.")
+
+    st.stop()
+
 
 df = df[
     df["selling_price"].notna() &
     (df["selling_price"] > 0)
 ].copy()
 
+
 # ==========================================================
-# 4. RECOVER ACTUAL MILEAGE FROM ORIGINAL DATASET
+# 5. RESTORE ACTUAL MILEAGE VALUES
 # ==========================================================
 
 st.header("🔧 Data Recovery and Validation")
@@ -171,12 +209,13 @@ st.header("🔧 Data Recovery and Validation")
 if os.path.exists(ORIGINAL_FILE):
 
     original_df = pd.read_csv(ORIGINAL_FILE)
+
     original_df = normalize_columns(original_df)
 
     if "mileage" not in original_df.columns:
+
         st.warning(
-            "The original dataset does not contain a mileage column. "
-            "Actual mileage cannot be recovered from this file."
+            "Original dataset does not contain mileage."
         )
 
     else:
@@ -185,13 +224,14 @@ if os.path.exists(ORIGINAL_FILE):
             original_df["mileage"]
         )
 
-        # Use matching columns that exist in BOTH files.
         preferred_keys = [
             "name",
             "model",
             "model_year",
             "fuel_type",
             "engine",
+            "engine_capacity",
+            "horsepower",
             "transmission",
             "ext_col",
             "int_col",
@@ -202,14 +242,15 @@ if os.path.exists(ORIGINAL_FILE):
 
         match_keys = [
             col for col in preferred_keys
-            if col in df.columns and col in original_df.columns
+            if col in df.columns
+            and col in original_df.columns
         ]
 
         if len(match_keys) < 3:
 
             st.warning(
-                "Not enough common vehicle details to safely "
-                "match the original and cleaned datasets."
+                "Insufficient matching columns. "
+                "Actual mileage recovery was skipped."
             )
 
         else:
@@ -222,26 +263,32 @@ if os.path.exists(ORIGINAL_FILE):
                 subset=["mileage"]
             )
 
-            # Normalize matching values consistently.
             for col in match_keys:
 
                 if col in [
                     "model_year",
-                    "selling_price"
+                    "selling_price",
+                    "engine",
+                    "engine_capacity",
+                    "horsepower"
                 ]:
+
                     df[col] = numeric_convert(df[col])
+
                     recovery_source[col] = numeric_convert(
                         recovery_source[col]
                     )
 
                 else:
+
                     df[col] = clean_text(df[col])
+
                     recovery_source[col] = clean_text(
                         recovery_source[col]
                     )
 
-            # Create a unique matching key.
             def create_key(data):
+
                 return (
                     data[match_keys]
                     .astype("string")
@@ -250,20 +297,24 @@ if os.path.exists(ORIGINAL_FILE):
                 )
 
             df["_recovery_key"] = create_key(df)
+
             recovery_source["_recovery_key"] = create_key(
                 recovery_source
             )
 
-            # If duplicate source records exist, use their
-            # most frequently occurring actual mileage.
             mileage_lookup = (
-                recovery_source.groupby("_recovery_key")["mileage"]
+                recovery_source
+                .groupby("_recovery_key")["mileage"]
                 .agg(lambda x: x.mode().iloc[0])
             )
 
-            missing_before = int(df["mileage"].isna().sum())
+            missing_before = int(
+                df["mileage"].isna().sum()
+            ) if "mileage" in df.columns else len(df)
 
-            # Only missing values are replaced.
+            if "mileage" not in df.columns:
+                df["mileage"] = np.nan
+
             recovered_values = df["_recovery_key"].map(
                 mileage_lookup
             )
@@ -273,48 +324,50 @@ if os.path.exists(ORIGINAL_FILE):
             )
 
             recovered_count = (
-                missing_before - int(df["mileage"].isna().sum())
+                missing_before -
+                int(df["mileage"].isna().sum())
             )
 
-            df.drop(columns=["_recovery_key"], inplace=True)
-
-            st.success(
-                f"Actual mileage recovery completed: "
-                f"{recovered_count:,} records restored."
+            df.drop(
+                columns=["_recovery_key"],
+                inplace=True
             )
 
-            r1, r2, r3 = st.columns(3)
+            c1, c2, c3 = st.columns(3)
 
-            r1.metric("Previously Missing", missing_before)
-            r2.metric("Successfully Recovered", recovered_count)
-            r3.metric(
+            c1.metric(
+                "Previously Missing",
+                missing_before
+            )
+
+            c2.metric(
+                "Successfully Recovered",
+                recovered_count
+            )
+
+            c3.metric(
                 "Still Missing",
                 int(df["mileage"].isna().sum())
+            )
+
+            st.success(
+                f"Recovered {recovered_count:,} actual mileage values."
             )
 
 else:
 
     st.warning(
-        "Original automobile dataset not found. "
-        "Mileage recovery is skipped. Upload "
-        "original_automobile.csv to enable recovery."
+        "original_automobile.csv not found. "
+        "Mileage recovery is skipped. "
+        "Upload the original dataset to enable recovery."
     )
 
-# Save recovered data to session-independent dashboard dataset.
-# This updates the local file only when the app has write access.
-# GitHub/Streamlit Cloud files may be read-only or temporary.
-try:
-    df.to_csv(CLEANED_FILE, index=False)
-except OSError:
-    st.info(
-        "Recovered data is being used in the current session. "
-        "The hosted CSV could not be overwritten."
-    )
+# Do not overwrite the source CSV on Streamlit Cloud.
+# The recovered values remain available in this dashboard session.
 
-st.divider()
 
 # ==========================================================
-# 5. SIDEBAR FILTERS
+# 6. SIDEBAR FILTERS
 # ==========================================================
 
 st.sidebar.title("🔎 Dashboard Filters")
@@ -328,14 +381,17 @@ if "fuel_type" in df.columns:
     )
 
     selected_fuel = st.sidebar.multiselect(
-        "Fuel Type",
+        "Select Fuel Type",
         fuel_options,
         default=fuel_options
     )
 
     filtered_df = filtered_df[
-        filtered_df["fuel_type"].astype(str).isin(selected_fuel)
+        filtered_df["fuel_type"].astype(str).isin(
+            selected_fuel
+        )
     ]
+
 
 if "transmission" in df.columns:
 
@@ -344,7 +400,7 @@ if "transmission" in df.columns:
     )
 
     selected_transmission = st.sidebar.multiselect(
-        "Transmission",
+        "Select Transmission",
         transmission_options,
         default=transmission_options
     )
@@ -354,6 +410,7 @@ if "transmission" in df.columns:
             selected_transmission
         )
     ]
+
 
 if "model_year" in df.columns:
 
@@ -380,33 +437,63 @@ if "model_year" in df.columns:
                 )
             ]
 
+
 st.sidebar.divider()
+
 st.sidebar.metric("Total Vehicles", len(df))
-st.sidebar.metric("Filtered Vehicles", len(filtered_df))
+
+st.sidebar.metric(
+    "Filtered Vehicles",
+    len(filtered_df)
+)
 
 if filtered_df.empty:
-    st.warning("No vehicles match your filters.")
+
+    st.warning("No vehicles match selected filters.")
+
     st.stop()
 
+
 # ==========================================================
-# 6. BUSINESS SUMMARY / KPI CARDS
+# 7. BUSINESS SUMMARY / KPI CARDS
 # ==========================================================
 
 st.header("📊 Overall Business Summary")
 
 total_vehicles = len(filtered_df)
+
 average_price = filtered_df["selling_price"].mean()
+
 median_price = filtered_df["selling_price"].median()
+
 maximum_price = filtered_df["selling_price"].max()
+
+minimum_price = filtered_df["selling_price"].min()
 
 c1, c2, c3, c4 = st.columns(4)
 
-c1.metric("Total Vehicles", f"{total_vehicles:,}")
-c2.metric("Average Price", money(average_price))
-c3.metric("Median Price", money(median_price))
-c4.metric("Highest Price", money(maximum_price))
+c1.metric(
+    "Total Vehicles",
+    f"{total_vehicles:,}"
+)
+
+c2.metric(
+    "Average Price",
+    money(average_price)
+)
+
+c3.metric(
+    "Median Price",
+    money(median_price)
+)
+
+c4.metric(
+    "Highest Price",
+    money(maximum_price)
+)
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 1: PRICE DISTRIBUTION
@@ -414,24 +501,29 @@ st.divider()
 
 st.header("1. Automobile Selling Price Distribution")
 
-price_data = filtered_df["selling_price"].dropna()
+prices = filtered_df["selling_price"].dropna()
 
 fig, ax = plt.subplots(figsize=(11, 5))
 
 sns.histplot(
-    price_data,
+    prices,
     bins=30,
-    kde=len(price_data) > 1,
+    kde=len(prices) > 1,
     ax=ax
 )
 
-ax.set_title("Distribution of Automobile Selling Prices")
+ax.set_title(
+    "Distribution of Automobile Selling Prices",
+    fontsize=15,
+    fontweight="bold"
+)
+
 ax.set_xlabel("Selling Price (₹)")
 ax.set_ylabel("Number of Vehicles")
 
 plt.tight_layout()
 
-price_table = price_data.describe().round(2).rename(
+price_table = prices.describe().round(2).rename(
     "Value"
 ).reset_index()
 
@@ -440,12 +532,13 @@ price_table.columns = ["Statistic", "Value"]
 show_chart(
     fig,
     price_table,
-    f"The average selling price is {money(price_data.mean())}. "
-    f"The median price is {money(price_data.median())}. "
-    "The histogram shows the distribution of automobile prices."
+    f"Average selling price: {money(prices.mean())}. "
+    f"Median selling price: {money(prices.median())}. "
+    "The histogram displays the distribution of vehicle prices."
 )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 2: BRAND VS PRICE
@@ -466,7 +559,10 @@ if "name" in filtered_df.columns:
             Median_Price=("selling_price", "median"),
             Vehicle_Count=("selling_price", "count")
         )
-        .sort_values("Average_Price", ascending=False)
+        .sort_values(
+            "Average_Price",
+            ascending=False
+        )
         .head(15)
         .reset_index()
     )
@@ -491,11 +587,12 @@ if "name" in filtered_df.columns:
     show_chart(
         fig,
         brand_table.round(2),
-        "This graph compares the average selling price of "
-        "the top 15 automobile brands."
+        "This graph compares average automobile selling prices "
+        "across the top 15 brands."
     )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 3: FUEL DISTRIBUTION
@@ -529,11 +626,12 @@ if "fuel_type" in filtered_df.columns:
     show_chart(
         fig,
         fuel_table,
-        "The pie chart represents the share of vehicles "
-        "belonging to each fuel category."
+        "The pie chart displays the percentage distribution "
+        "of different fuel categories."
     )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 4: FUEL TYPE VS PRICE
@@ -550,7 +648,10 @@ if "fuel_type" in filtered_df.columns:
             Median_Price=("selling_price", "median"),
             Vehicle_Count=("selling_price", "count")
         )
-        .sort_values("Average_Price", ascending=False)
+        .sort_values(
+            "Average_Price",
+            ascending=False
+        )
         .reset_index()
     )
 
@@ -568,6 +669,7 @@ if "fuel_type" in filtered_df.columns:
     ax.set_title("Fuel Type vs Average Selling Price")
     ax.set_xlabel("Fuel Type")
     ax.set_ylabel("Average Price (₹)")
+
     plt.xticks(rotation=25)
 
     plt.tight_layout()
@@ -575,11 +677,12 @@ if "fuel_type" in filtered_df.columns:
     show_chart(
         fig,
         fuel_price.round(2),
-        "This graph compares average automobile prices "
+        "This graph compares the average prices of vehicles "
         "across different fuel categories."
     )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 5: TRANSMISSION VS PRICE
@@ -599,7 +702,10 @@ if "transmission" in filtered_df.columns:
             Vehicle_Count=("selling_price", "count")
         )
         .reset_index()
-        .sort_values("Average_Price", ascending=False)
+        .sort_values(
+            "Average_Price",
+            ascending=False
+        )
     )
 
     fig, ax = plt.subplots(figsize=(9, 5))
@@ -622,11 +728,12 @@ if "transmission" in filtered_df.columns:
     show_chart(
         fig,
         transmission_table.round(2),
-        "This graph compares the average prices of vehicles "
-        "with different transmission systems."
+        "This graph compares the average selling prices "
+        "of different transmission categories."
     )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 6: MODEL YEAR VS PRICE
@@ -663,7 +770,10 @@ if "model_year" in filtered_df.columns:
             ax=ax
         )
 
-        ax.set_title("Manufacturing Year vs Average Selling Price")
+        ax.set_title(
+            "Manufacturing Year vs Average Selling Price"
+        )
+
         ax.set_xlabel("Manufacturing Year")
         ax.set_ylabel("Average Price (₹)")
 
@@ -672,11 +782,12 @@ if "model_year" in filtered_df.columns:
         show_chart(
             fig,
             year_table.round(2),
-            "This trend shows how average selling prices vary "
-            "across different manufacturing years."
+            "This graph shows the relationship between "
+            "vehicle manufacturing year and average selling price."
         )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 7: MILEAGE VS PRICE
@@ -695,10 +806,14 @@ if "mileage" in filtered_df.columns:
         (mileage_df["selling_price"] > 0)
     ]
 
-    m1, m2 = st.columns(2)
+    c1, c2 = st.columns(2)
 
-    m1.metric("Valid Mileage Records", len(mileage_df))
-    m2.metric(
+    c1.metric(
+        "Valid Mileage Records",
+        len(mileage_df)
+    )
+
+    c2.metric(
         "Missing Mileage Records",
         int(filtered_df["mileage"].isna().sum())
     )
@@ -722,7 +837,7 @@ if "mileage" in filtered_df.columns:
 
         plt.tight_layout()
 
-        mileage_correlation = mileage_df[
+        mileage_corr = mileage_df[
             ["mileage", "selling_price"]
         ].corr().iloc[0, 1]
 
@@ -733,39 +848,45 @@ if "mileage" in filtered_df.columns:
         show_chart(
             fig,
             mileage_table,
-            f"The correlation between mileage and selling price "
-            f"is {mileage_correlation:.3f}. "
-            "Correlation describes linear association, not causation."
+            f"Mileage and selling price correlation: "
+            f"{mileage_corr:.3f}. This indicates the strength "
+            "and direction of their linear relationship."
         )
 
         st.metric(
-            "Mileage and Price Correlation",
-            f"{mileage_correlation:.3f}"
+            "Mileage vs Price Correlation",
+            f"{mileage_corr:.3f}"
         )
 
-        columns_to_show = [
+        columns = [
             col for col in [
-                "name", "model", "model_year",
-                "mileage", "selling_price"
+                "name",
+                "model",
+                "model_year",
+                "mileage",
+                "selling_price"
             ]
             if col in mileage_df.columns
         ]
 
         show_table(
-            mileage_df[columns_to_show].head(100),
+            mileage_df[columns].head(100),
             "Mileage Supporting Vehicle Records"
         )
 
     else:
+
         st.warning(
             "Not enough valid mileage records to generate "
-            "a meaningful scatter plot."
+            "a meaningful graph. Check the original dataset."
         )
 
 else:
+
     st.warning("Mileage column not found.")
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 8: HORSEPOWER VS PRICE
@@ -793,6 +914,7 @@ if "horsepower" in filtered_df.columns:
             x="horsepower",
             y="selling_price",
             alpha=0.55,
+            s=55,
             ax=ax
         )
 
@@ -806,17 +928,20 @@ if "horsepower" in filtered_df.columns:
             ["horsepower", "selling_price"]
         ].corr().iloc[0, 1]
 
+        hp_table = hp_df[
+            ["horsepower", "selling_price"]
+        ].describe().round(2).reset_index()
+
         show_chart(
             fig,
-            hp_df[
-                ["horsepower", "selling_price"]
-            ].describe().round(2).reset_index(),
-            f"Horsepower and selling price have a correlation "
-            f"of {hp_corr:.3f}. This helps examine the relationship "
-            "between engine power and vehicle value."
+            hp_table,
+            f"Horsepower and selling price correlation: "
+            f"{hp_corr:.3f}. This analysis explores the "
+            "relationship between vehicle power and price."
         )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 9: ENGINE CAPACITY VS PRICE
@@ -844,6 +969,7 @@ if "engine_capacity" in filtered_df.columns:
             x="engine_capacity",
             y="selling_price",
             alpha=0.55,
+            s=55,
             ax=ax
         )
 
@@ -857,17 +983,20 @@ if "engine_capacity" in filtered_df.columns:
             ["engine_capacity", "selling_price"]
         ].corr().iloc[0, 1]
 
+        engine_table = engine_df[
+            ["engine_capacity", "selling_price"]
+        ].describe().round(2).reset_index()
+
         show_chart(
             fig,
-            engine_df[
-                ["engine_capacity", "selling_price"]
-            ].describe().round(2).reset_index(),
-            f"Engine capacity and selling price have a correlation "
-            f"of {engine_corr:.3f}. This explores the relationship "
-            "between engine size and automobile price."
+            engine_table,
+            f"Engine capacity and selling price correlation: "
+            f"{engine_corr:.3f}. This examines the relationship "
+            "between engine size and vehicle value."
         )
 
 st.divider()
+
 
 # ==========================================================
 # GRAPH 10: ACCIDENT HISTORY VS PRICE
@@ -889,7 +1018,10 @@ if "accident" in filtered_df.columns:
             Vehicle_Count=("selling_price", "count")
         )
         .reset_index()
-        .sort_values("Average_Price", ascending=False)
+        .sort_values(
+            "Average_Price",
+            ascending=False
+        )
     )
 
     if not accident_table.empty:
@@ -905,9 +1037,13 @@ if "accident" in filtered_df.columns:
             ax=ax
         )
 
-        ax.set_title("Accident History vs Average Selling Price")
+        ax.set_title(
+            "Accident History vs Average Selling Price"
+        )
+
         ax.set_xlabel("Accident History")
         ax.set_ylabel("Average Selling Price (₹)")
+
         plt.xticks(rotation=20)
 
         plt.tight_layout()
@@ -915,14 +1051,12 @@ if "accident" in filtered_df.columns:
         show_chart(
             fig,
             accident_table.round(2),
-            "This graph compares vehicle prices across the "
-            "accident-history categories in the dataset."
+            "This graph compares average vehicle prices "
+            "across the accident-history categories."
         )
 
-    else:
-        st.info("No accident-history records available.")
-
 st.divider()
+
 
 # ==========================================================
 # 11. CORRELATION HEATMAP
@@ -949,11 +1083,14 @@ if numeric_data.shape[1] >= 2:
         ax=ax
     )
 
-    ax.set_title("Automobile Feature Correlation Matrix")
+    ax.set_title(
+        "Automobile Feature Correlation Matrix"
+    )
 
     plt.tight_layout()
 
     st.pyplot(fig, use_container_width=True)
+
     plt.close(fig)
 
     show_table(
@@ -961,8 +1098,9 @@ if numeric_data.shape[1] >= 2:
         "Correlation Matrix Table"
     )
 
+
 # ==========================================================
-# 12. COMPLETE DATASET
+# 12. COMPLETE DATASET TABLE
 # ==========================================================
 
 st.divider()
@@ -970,7 +1108,7 @@ st.divider()
 st.header("📋 Complete Automobile Dataset")
 
 st.write(
-    "Explore the vehicle records after applying dashboard filters."
+    "Explore the automobile dataset after applying filters."
 )
 
 st.dataframe(
@@ -980,11 +1118,12 @@ st.dataframe(
 )
 
 st.download_button(
-    "⬇️ Download Filtered Dataset",
+    label="⬇️ Download Filtered Dataset",
     data=filtered_df.to_csv(index=False).encode("utf-8"),
     file_name="automobile_filtered_data.csv",
     mime="text/csv"
 )
+
 
 # ==========================================================
 # 13. FINAL PROJECT SUMMARY
@@ -994,19 +1133,19 @@ st.divider()
 
 st.header("📝 Project Summary")
 
-summary1, summary2, summary3 = st.columns(3)
+c1, c2, c3 = st.columns(3)
 
-summary1.metric(
+c1.metric(
     "Vehicles Analyzed",
     f"{len(filtered_df):,}"
 )
 
-summary2.metric(
+c2.metric(
     "Average Selling Price",
     money(filtered_df["selling_price"].mean())
 )
 
-summary3.metric(
+c3.metric(
     "Median Selling Price",
     money(filtered_df["selling_price"].median())
 )
@@ -1014,20 +1153,23 @@ summary3.metric(
 st.markdown("""
 ### Key Areas of Analysis
 
-- Automobile selling price distribution
-- Brand-wise price comparison
-- Fuel type preferences
-- Transmission price comparison
-- Manufacturing year trends
-- Mileage and selling price relationship
-- Horsepower and selling price relationship
-- Engine capacity and selling price relationship
-- Accident history and selling price comparison
-- Numerical correlation analysis
+1. Automobile selling price distribution
+2. Brand-wise price comparison
+3. Fuel type distribution
+4. Fuel type and selling price comparison
+5. Transmission and selling price comparison
+6. Manufacturing year trends
+7. Mileage and selling price relationship
+8. Horsepower and selling price relationship
+9. Engine capacity and selling price relationship
+10. Accident history and selling price comparison
+
+The dashboard provides a comprehensive overview of
+automobile pricing and vehicle characteristics.
 """)
 
 st.success(
-    "Automobile Sales and Price Analysis Dashboard Loaded Successfully!"
+    "Automobile Sales Analysis Dashboard Loaded Successfully!"
 )
 
 st.caption(
