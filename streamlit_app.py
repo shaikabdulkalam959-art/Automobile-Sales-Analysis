@@ -1,10 +1,14 @@
 
-
 import streamlit as st
 import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-import sqlite3
+import os
+
+# --------------------------------------------------
+# 1. PAGE CONFIGURATION
+# --------------------------------------------------
 
 st.set_page_config(
     page_title="Automobile Sales Analysis",
@@ -12,69 +16,631 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("🚗 Automobile Sales and Price Analysis")
-st.write("Interactive Data Analysis Dashboard")
+sns.set_theme(style="whitegrid")
 
-# Load dataset
-import os
-import pandas as pd
-import streamlit as st
+st.title("🚗 Automobile Sales and Price Analysis")
+st.markdown("""
+### Complete Exploratory Data Analysis Dashboard
+Analyze automobile prices, brands, mileage, fuel types,
+transmission, ownership and vehicle characteristics.
+""")
+
+st.divider()
+
+# --------------------------------------------------
+# 2. LOAD DATASET
+# --------------------------------------------------
 
 DATA_PATH = os.path.join(
     os.path.dirname(__file__),
-    "automobile_cleaned (1).csv"
+    "automobile_cleaned(1).csv"
 )
 
-if os.path.exists(DATA_PATH):
-    df = pd.read_csv(DATA_PATH)
-else:
-    st.error("automobile_cleaned (1).csv not found!")
+if not os.path.exists(DATA_PATH):
+    st.error("automobile_cleaned(1).csv not found!")
     st.stop()
-# Sidebar
-st.sidebar.header("Filters")
 
-# Dataset preview
-st.subheader("Dataset Overview")
-st.dataframe(df.head(20), use_container_width=True)
+df = pd.read_csv(DATA_PATH)
 
-# Summary metrics
-col1, col2, col3 = st.columns(3)
+# Normalize column names
+df.columns = (
+    df.columns.str.strip()
+    .str.lower()
+    .str.replace(" ", "_")
+)
 
-col1.metric("Total Vehicles", len(df))
+# Standardize common spelling variations
+aliases = {
+    "milage": "mileage",
+    "mileage_kmpl": "mileage",
+    "price": "selling_price",
+    "brand": "name",
+    "kms_driven": "km_driven",
+    "kilometers_driven": "km_driven"
+}
 
-if "selling_price" in df.columns:
-    col2.metric(
-        "Average Price",
-        f"₹{df['selling_price'].mean():,.0f}"
+df = df.rename(columns={
+    old: new for old, new in aliases.items()
+    if old in df.columns and new not in df.columns
+})
+
+# Convert numeric columns
+numeric_columns = [
+    "selling_price", "year", "km_driven",
+    "mileage", "engine", "max_power", "seats"
+]
+
+for col in numeric_columns:
+    if col in df.columns:
+        df[col] = pd.to_numeric(
+            df[col].astype(str).str.extract(
+                r"([-+]?\d*\.?\d+)"
+            )[0],
+            errors="coerce"
+        )
+
+# --------------------------------------------------
+# 3. SIDEBAR FILTERS
+# --------------------------------------------------
+
+st.sidebar.title("🔎 Dashboard Filters")
+
+filtered_df = df.copy()
+
+if "fuel" in df.columns:
+    fuel_options = sorted(
+        df["fuel"].dropna().astype(str).unique()
     )
 
-    col3.metric(
-        "Maximum Price",
-        f"₹{df['selling_price'].max():,.0f}"
+    selected_fuel = st.sidebar.multiselect(
+        "Select Fuel Type",
+        fuel_options,
+        default=fuel_options
     )
 
-# Dataset information
-st.subheader("Dataset Information")
+    filtered_df = filtered_df[
+        filtered_df["fuel"].astype(str).isin(selected_fuel)
+    ]
 
-st.write(df.describe(include="all"))
+if "transmission" in df.columns:
+    transmission_options = sorted(
+        df["transmission"].dropna().astype(str).unique()
+    )
 
-# Missing values
-st.subheader("Missing Values")
-st.dataframe(df.isnull().sum().reset_index())
+    selected_transmission = st.sidebar.multiselect(
+        "Select Transmission",
+        transmission_options,
+        default=transmission_options
+    )
 
-# Correlation heatmap
-st.subheader("Correlation Heatmap")
+    filtered_df = filtered_df[
+        filtered_df["transmission"].astype(str).isin(
+            selected_transmission
+        )
+    ]
 
-numeric_df = df.select_dtypes(include="number")
+if "year" in df.columns and df["year"].notna().any():
+    min_year = int(df["year"].min())
+    max_year = int(df["year"].max())
 
-if not numeric_df.empty:
-    fig, ax = plt.subplots(figsize=(10, 6))
-    sns.heatmap(
-        numeric_df.corr(),
-        annot=True,
-        cmap="coolwarm",
+    if min_year < max_year:
+        year_range = st.sidebar.slider(
+            "Manufacturing Year",
+            min_year,
+            max_year,
+            (min_year, max_year)
+        )
+
+        filtered_df = filtered_df[
+            filtered_df["year"].between(
+                year_range[0], year_range[1]
+            )
+        ]
+
+st.sidebar.metric("Filtered Vehicles", len(filtered_df))
+
+# --------------------------------------------------
+# 4. HELPER FUNCTIONS
+# --------------------------------------------------
+
+def show_chart(fig, data, description):
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.markdown("**📌 Analysis:**")
+    st.write(description)
+
+    st.markdown("**📊 Supporting Data Table:**")
+    st.dataframe(data, use_container_width=True)
+
+
+def price_format(value):
+    return f"₹{value:,.0f}"
+
+
+if filtered_df.empty:
+    st.warning("No vehicles match the selected filters.")
+    st.stop()
+
+if "selling_price" not in filtered_df.columns:
+    st.error("The selling_price column is missing.")
+    st.stop()
+
+# --------------------------------------------------
+# 5. DASHBOARD KPI CARDS
+# --------------------------------------------------
+
+st.header("📊 Overall Business Summary")
+
+total_vehicles = len(filtered_df)
+average_price = filtered_df["selling_price"].mean()
+maximum_price = filtered_df["selling_price"].max()
+minimum_price = filtered_df["selling_price"].min()
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric("Total Vehicles", f"{total_vehicles:,}")
+c2.metric("Average Price", price_format(average_price))
+c3.metric("Highest Price", price_format(maximum_price))
+c4.metric("Lowest Price", price_format(minimum_price))
+
+st.divider()
+
+# --------------------------------------------------
+# GRAPH 1: PRICE DISTRIBUTION
+# --------------------------------------------------
+
+st.header("1. Automobile Selling Price Distribution")
+
+fig, ax = plt.subplots(figsize=(10, 5))
+
+prices = filtered_df["selling_price"].dropna()
+
+sns.histplot(
+    prices,
+    bins=30,
+    kde=True,
+    ax=ax
+)
+
+ax.set_title("Distribution of Automobile Selling Prices")
+ax.set_xlabel("Selling Price (₹)")
+ax.set_ylabel("Number of Vehicles")
+
+price_table = prices.describe().reset_index()
+price_table.columns = ["Statistic", "Value"]
+
+show_chart(
+    fig,
+    price_table,
+    f"The average selling price is {price_format(prices.mean())}. "
+    f"The median selling price is {price_format(prices.median())}. "
+    "This graph shows the distribution and concentration of vehicle prices."
+)
+
+# --------------------------------------------------
+# GRAPH 2: AVERAGE PRICE BY BRAND
+# --------------------------------------------------
+
+if "name" in filtered_df.columns:
+
+    st.header("2. Average Selling Price by Car Brand")
+
+    brand_df = filtered_df.dropna(
+        subset=["name", "selling_price"]
+    ).copy()
+
+    brand_df["brand"] = (
+        brand_df["name"].astype(str).str.split().str[0]
+    )
+
+    brand_table = (
+        brand_df.groupby("brand")
+        .agg(
+            Average_Price=("selling_price", "mean"),
+            Total_Vehicles=("selling_price", "count"),
+            Maximum_Price=("selling_price", "max")
+        )
+        .sort_values("Average_Price", ascending=False)
+        .head(15)
+        .reset_index()
+    )
+
+    fig, ax = plt.subplots(figsize=(11, 6))
+
+    sns.barplot(
+        data=brand_table,
+        x="Average_Price",
+        y="brand",
         ax=ax
     )
-    st.pyplot(fig)
 
-st.success("Dashboard loaded successfully!")
+    ax.set_title("Top 15 Brands by Average Selling Price")
+    ax.set_xlabel("Average Price (₹)")
+    ax.set_ylabel("Car Brand")
+
+    show_chart(
+        fig,
+        brand_table,
+        "This graph compares average selling prices across brands. "
+        "It helps identify premium and budget automobile brands."
+    )
+
+# --------------------------------------------------
+# GRAPH 3: FUEL TYPE DISTRIBUTION
+# --------------------------------------------------
+
+if "fuel" in filtered_df.columns:
+
+    st.header("3. Distribution of Vehicles by Fuel Type")
+
+    fuel_table = (
+        filtered_df["fuel"]
+        .value_counts()
+        .rename_axis("Fuel Type")
+        .reset_index(name="Vehicle Count")
+    )
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+
+    ax.pie(
+        fuel_table["Vehicle Count"],
+        labels=fuel_table["Fuel Type"],
+        autopct="%1.1f%%",
+        startangle=90
+    )
+
+    ax.set_title("Automobile Fuel Type Distribution")
+
+    show_chart(
+        fig,
+        fuel_table,
+        "This chart shows the percentage share of petrol, diesel, "
+        "CNG and other fuel categories in the dataset."
+    )
+
+# --------------------------------------------------
+# GRAPH 4: PRICE BY FUEL TYPE
+# --------------------------------------------------
+
+if "fuel" in filtered_df.columns:
+
+    st.header("4. Average Selling Price by Fuel Type")
+
+    fuel_price = (
+        filtered_df.groupby("fuel")
+        .agg(
+            Average_Price=("selling_price", "mean"),
+            Total_Vehicles=("selling_price", "count"),
+            Median_Price=("selling_price", "median")
+        )
+        .sort_values("Average_Price", ascending=False)
+        .reset_index()
+    )
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    sns.barplot(
+        data=fuel_price,
+        x="fuel",
+        y="Average_Price",
+        ax=ax
+    )
+
+    ax.set_title("Average Selling Price by Fuel Type")
+    ax.set_xlabel("Fuel Type")
+    ax.set_ylabel("Average Price (₹)")
+
+    show_chart(
+        fig,
+        fuel_price,
+        "This comparison identifies how average vehicle prices "
+        "vary across different fuel categories."
+    )
+
+# --------------------------------------------------
+# GRAPH 5: PRICE BY TRANSMISSION
+# --------------------------------------------------
+
+if "transmission" in filtered_df.columns:
+
+    st.header("5. Price Comparison by Transmission")
+
+    transmission_table = (
+        filtered_df.groupby("transmission")
+        .agg(
+            Average_Price=("selling_price", "mean"),
+            Vehicle_Count=("selling_price", "count"),
+            Maximum_Price=("selling_price", "max")
+        )
+        .reset_index()
+    )
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+
+    sns.barplot(
+        data=transmission_table,
+        x="transmission",
+        y="Average_Price",
+        ax=ax
+    )
+
+    ax.set_title("Average Price: Manual vs Automatic")
+    ax.set_xlabel("Transmission")
+    ax.set_ylabel("Average Price (₹)")
+
+    show_chart(
+        fig,
+        transmission_table,
+        "This graph compares the average prices of manual "
+        "and automatic transmission vehicles."
+    )
+
+# --------------------------------------------------
+# GRAPH 6: MANUFACTURING YEAR VS PRICE
+# --------------------------------------------------
+
+if "year" in filtered_df.columns:
+
+    st.header("6. Manufacturing Year vs Selling Price")
+
+    year_table = (
+        filtered_df.groupby("year")
+        .agg(
+            Average_Price=("selling_price", "mean"),
+            Vehicle_Count=("selling_price", "count")
+        )
+        .reset_index()
+        .sort_values("year")
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.lineplot(
+        data=year_table,
+        x="year",
+        y="Average_Price",
+        marker="o",
+        ax=ax
+    )
+
+    ax.set_title("Manufacturing Year vs Average Selling Price")
+    ax.set_xlabel("Manufacturing Year")
+    ax.set_ylabel("Average Price (₹)")
+
+    show_chart(
+        fig,
+        year_table,
+        "This trend shows how average resale prices vary "
+        "with the manufacturing year of vehicles."
+    )
+
+# --------------------------------------------------
+# GRAPH 7: MILEAGE VS PRICE
+# --------------------------------------------------
+
+if "mileage" in filtered_df.columns:
+
+    st.header("7. Mileage vs Selling Price")
+
+    mileage_df = filtered_df.dropna(
+        subset=["mileage", "selling_price"]
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.scatterplot(
+        data=mileage_df,
+        x="mileage",
+        y="selling_price",
+        hue="fuel" if "fuel" in mileage_df.columns else None,
+        alpha=0.7,
+        ax=ax
+    )
+
+    ax.set_title("Mileage vs Selling Price")
+    ax.set_xlabel("Mileage (km/l)")
+    ax.set_ylabel("Selling Price (₹)")
+
+    show_chart(
+        fig,
+        mileage_df[
+            ["mileage", "selling_price"]
+            + (["fuel"] if "fuel" in mileage_df.columns else [])
+        ].head(100),
+        "This scatter plot investigates the relationship between "
+        "fuel efficiency and automobile selling price."
+    )
+
+# --------------------------------------------------
+# GRAPH 8: KILOMETERS DRIVEN VS PRICE
+# --------------------------------------------------
+
+if "km_driven" in filtered_df.columns:
+
+    st.header("8. Kilometers Driven vs Selling Price")
+
+    km_df = filtered_df.dropna(
+        subset=["km_driven", "selling_price"]
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.scatterplot(
+        data=km_df,
+        x="km_driven",
+        y="selling_price",
+        alpha=0.6,
+        ax=ax
+    )
+
+    ax.set_title("Kilometers Driven vs Selling Price")
+    ax.set_xlabel("Kilometers Driven")
+    ax.set_ylabel("Selling Price (₹)")
+
+    show_chart(
+        fig,
+        km_df[
+            ["km_driven", "selling_price"]
+        ].head(100),
+        "This graph examines whether vehicles with higher "
+        "kilometer readings tend to have lower resale prices."
+    )
+
+# --------------------------------------------------
+# GRAPH 9: ENGINE CAPACITY VS PRICE
+# --------------------------------------------------
+
+if "engine" in filtered_df.columns:
+
+    st.header("9. Engine Capacity vs Selling Price")
+
+    engine_df = filtered_df.dropna(
+        subset=["engine", "selling_price"]
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.scatterplot(
+        data=engine_df,
+        x="engine",
+        y="selling_price",
+        alpha=0.6,
+        ax=ax
+    )
+
+    ax.set_title("Engine Capacity vs Selling Price")
+    ax.set_xlabel("Engine Capacity (CC)")
+    ax.set_ylabel("Selling Price (₹)")
+
+    show_chart(
+        fig,
+        engine_df[
+            ["engine", "selling_price"]
+        ].head(100),
+        "This analysis explores whether vehicles with larger "
+        "engine capacities have higher selling prices."
+    )
+
+# --------------------------------------------------
+# GRAPH 10: OWNER TYPE VS PRICE
+# --------------------------------------------------
+
+if "owner" in filtered_df.columns:
+
+    st.header("10. Previous Owner Type vs Selling Price")
+
+    owner_table = (
+        filtered_df.groupby("owner")
+        .agg(
+            Average_Price=("selling_price", "mean"),
+            Vehicle_Count=("selling_price", "count"),
+            Median_Price=("selling_price", "median")
+        )
+        .reset_index()
+        .sort_values("Average_Price", ascending=False)
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.barplot(
+        data=owner_table,
+        x="Average_Price",
+        y="owner",
+        ax=ax
+    )
+
+    ax.set_title("Average Selling Price by Previous Owner")
+    ax.set_xlabel("Average Price (₹)")
+    ax.set_ylabel("Owner Type")
+
+    show_chart(
+        fig,
+        owner_table,
+        "This graph compares vehicle prices based on the "
+        "number or category of previous owners."
+    )
+
+# --------------------------------------------------
+# 11. COMPLETE DATASET TABLE
+# --------------------------------------------------
+
+st.divider()
+
+st.header("📋 Complete Automobile Dataset")
+
+st.write(
+    "Explore the cleaned automobile dataset after applying "
+    "the selected dashboard filters."
+)
+
+st.dataframe(
+    filtered_df,
+    use_container_width=True,
+    height=450
+)
+
+st.download_button(
+    label="⬇️ Download Filtered Dataset",
+    data=filtered_df.to_csv(index=False).encode("utf-8"),
+    file_name="automobile_filtered_data.csv",
+    mime="text/csv"
+)
+
+# --------------------------------------------------
+# 12. CORRELATION ANALYSIS
+# --------------------------------------------------
+
+st.divider()
+
+st.header("📈 Numerical Correlation Analysis")
+
+numeric_data = filtered_df.select_dtypes(
+    include=np.number
+)
+
+if numeric_data.shape[1] >= 2:
+
+    correlation = numeric_data.corr()
+
+    fig, ax = plt.subplots(figsize=(11, 7))
+
+    sns.heatmap(
+        correlation,
+        annot=True,
+        cmap="coolwarm",
+        fmt=".2f",
+        ax=ax
+    )
+
+    ax.set_title("Automobile Feature Correlation Matrix")
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.subheader("Correlation Values")
+    st.dataframe(correlation, use_container_width=True)
+
+# --------------------------------------------------
+# 13. FINAL SUMMARY
+# --------------------------------------------------
+
+st.divider()
+
+st.header("📝 Project Summary")
+
+st.write(f"""
+- Total vehicles analyzed: **{total_vehicles:,}**
+- Average selling price: **{price_format(average_price)}**
+- Highest selling price: **{price_format(maximum_price)}**
+- Lowest selling price: **{price_format(minimum_price)}**
+- Numerical features analyzed: **{numeric_data.shape[1]}**
+
+The dashboard provides insights into vehicle pricing,
+brand performance, fuel preferences, transmission,
+mileage, engine capacity and ownership.
+""")
+
+st.success("Automobile Sales Analysis Dashboard Loaded Successfully!")
+
+st.caption("Automobile Sales and Price Analysis | Data Analytics Project")
