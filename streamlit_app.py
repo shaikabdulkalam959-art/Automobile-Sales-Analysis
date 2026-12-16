@@ -56,21 +56,61 @@ STRETCH = {"width": "stretch"} if _ver >= (1, 50) else {"use_container_width": T
 HERE = Path(__file__).resolve().parent
 CURRENT_YEAR = date.today().year
 
+# Netflix-inspired palette: black canvas, signature red, ember / amber / ash accents
 PALETTE = [
-    "#6366F1", "#EC4899", "#14B8A6", "#F59E0B", "#3B82F6",
-    "#8B5CF6", "#EF4444", "#10B981", "#F97316", "#06B6D4",
+    "#E50914", "#FF6B4A", "#F5A623", "#C9C9D1", "#B20710",
+    "#FF3D5A", "#FFD166", "#8E8E99", "#7A0A10", "#FF9E7A",
 ]
 GRADIENTS = [
-    "linear-gradient(135deg,#6366F1,#8B5CF6)",
-    "linear-gradient(135deg,#EC4899,#F97316)",
-    "linear-gradient(135deg,#14B8A6,#3B82F6)",
-    "linear-gradient(135deg,#F59E0B,#EF4444)",
-    "linear-gradient(135deg,#10B981,#06B6D4)",
-    "linear-gradient(135deg,#3B82F6,#6366F1)",
-    "linear-gradient(135deg,#8B5CF6,#EC4899)",
-    "linear-gradient(135deg,#0EA5E9,#14B8A6)",
+    "linear-gradient(135deg,#E50914,#7A0A10)",
+    "linear-gradient(135deg,#34343d,#0f0f13)",
+    "linear-gradient(135deg,#FF6B4A,#B20710)",
+    "linear-gradient(135deg,#F5A623,#B3450B)",
+    "linear-gradient(135deg,#8E0A24,#2B0510)",
+    "linear-gradient(135deg,#4a4a55,#17171c)",
+    "linear-gradient(135deg,#FF3D5A,#7D1240)",
+    "linear-gradient(135deg,#C9102A,#3A0508)",
 ]
-INK = "#1F2547"
+INK = "#F5F5F7"        # main text (light, on the black canvas)
+MUTED = "#A3A3AD"      # secondary text
+RED = "#E50914"
+
+NF_RED = ["#5a070c", "#B20710", "#E50914", "#FF6B4A", "#FFC4A8"]
+NF_AMBER = ["#5c3300", "#B36B00", "#F5A623", "#FFD166", "#FFF0C2"]
+NF_FIRE = ["#4a0a05", "#B20710", "#FF4D2E", "#FF9E3D", "#FFE08A"]
+NF_DIV = [[0, "#9CA3AF"], [0.5, "#1B1B20"], [1, "#E50914"]]
+
+# Matplotlib colormaps used by the HTML tables (dark -> bright, so every cell glows red/amber/ash)
+CMAP_DEFS = {
+    "nf_crimson": ["#2a0508", "#7a0a10", "#E50914", "#FF5A5F"],
+    "nf_fire":    ["#2b0a05", "#B20710", "#FF6A00", "#FFD166"],
+    "nf_amber":   ["#2a1a05", "#A35A00", "#F5A623", "#FFE29A"],
+    "nf_ember":   ["#1a0f05", "#7A2E0E", "#FF7A45", "#FFD9C2"],
+    "nf_ash":     ["#16161b", "#3D3D48", "#8E8E99", "#E5E5EA"],
+    "nf_rose":    ["#240612", "#7D1240", "#E83E8C", "#FFC2DD"],
+    "nf_wine":    ["#1a0510", "#4A0F2E", "#9B1D52", "#E07A9F"],
+    "nf_gold":    ["#1f1705", "#8A6B0A", "#FFC400", "#FFF1B8"],
+    "nf_diverge": ["#9CA3AF", "#1B1B20", "#E50914"],
+}
+CMAP_ALIAS = {
+    "Blues": "nf_crimson", "Reds": "nf_crimson", "PuBu": "nf_ember", "YlOrRd": "nf_fire",
+    "OrRd": "nf_fire", "Oranges": "nf_amber", "GnBu": "nf_ash", "RdPu": "nf_rose",
+    "PuRd": "nf_rose", "BuPu": "nf_wine", "Purples": "nf_wine", "YlGn": "nf_gold",
+    "Greens": "nf_ash", "BuGn": "nf_ash", "YlGnBu": "nf_fire", "RdBu_r": "nf_diverge",
+}
+try:
+    from matplotlib import colormaps as _mpl_cmaps
+    from matplotlib.colors import LinearSegmentedColormap
+
+    for _n, _c in CMAP_DEFS.items():
+        _mpl_cmaps.register(LinearSegmentedColormap.from_list(_n, _c), name=_n, force=True)
+except Exception:  # noqa: BLE001  (fall back to the built-in colormap names)
+    CMAP_ALIAS = {}
+
+
+def cm(name: str) -> str:
+    return CMAP_ALIAS.get(name, name)
+
 
 MILEAGE_ORDER = ["Low Mileage", "Medium Mileage", "High Mileage"]
 PRICE_RANGE_ORDER = ["Below 25K", "25K - 50K", "50K - 100K", "Above 100K"]
@@ -92,143 +132,238 @@ LABELS = {
 }
 
 # ----------------------------------------------------------------------------
-# STYLING (CSS)
+# STYLING (CSS) — black & red "streaming" glass theme
 # ----------------------------------------------------------------------------
-st.markdown(
-    f"""
+GLASS_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap');
 
-html, body, [class*="css"], .stApp {{ font-family: 'Poppins', sans-serif; }}
+:root {
+  --red:#E50914; --red-dark:#B20710; --red-soft:#FF6B4A;
+  --txt:__TXT__; --muted:__MUTED__;
+  --glass: rgba(255,255,255,.055); --glass-strong: rgba(255,255,255,.09);
+  --glass-border: rgba(255,255,255,.13);
+}
+html, body, [class*="css"], .stApp { font-family:'Poppins', sans-serif; }
 
-.stApp {{
-    background: linear-gradient(135deg, #f4f6ff 0%, #fdf2f8 55%, #effcf9 100%);
-    color: {INK};
-}}
-.block-container {{ padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1500px; }}
-header[data-testid="stHeader"] {{ background: transparent; }}
+/* ---------- CANVAS ---------- */
+.stApp {
+  color: var(--txt);
+  background:
+    radial-gradient(1100px 560px at 8% -8%,  rgba(229,9,20,.26), transparent 60%),
+    radial-gradient(900px 520px at 100% 6%,  rgba(178,7,16,.20), transparent 58%),
+    radial-gradient(800px 600px at 50% 120%, rgba(229,9,20,.14), transparent 60%),
+    #0A0A0D;
+  background-attachment: fixed;
+}
+.block-container { padding-top:1.2rem; padding-bottom:3rem; max-width:1500px; }
+header[data-testid="stHeader"] { background: transparent; }
 
-/* Main-area text always readable on the light canvas */
-.main h1, .main h2, .main h3, .main h4, .main h5, .main p, .main label,
-.main .stMarkdown, .main [data-testid="stWidgetLabel"] p,
-.main [data-testid="stCaptionContainer"] {{ color: {INK}; }}
+/* every piece of text readable on black, in any Streamlit theme */
+.stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp h5,.stApp p,.stApp label,.stApp li,
+.stApp span, .stApp .stMarkdown, .stApp [data-testid="stWidgetLabel"] p,
+.stApp [data-testid="stMarkdownContainer"] { color: var(--txt); }
+.stApp [data-testid="stCaptionContainer"], .stApp small { color: var(--muted) !important; }
 
 /* ---------- HERO ---------- */
-.hero {{
-    background: linear-gradient(120deg,#312E81 0%,#6D28D9 45%,#DB2777 100%);
-    border-radius: 26px; padding: 34px 40px; color: #fff; margin-bottom: 22px;
-    box-shadow: 0 18px 40px rgba(99,102,241,.35); position: relative; overflow: hidden;
-}}
-.hero:after {{
-    content:""; position:absolute; right:-80px; top:-80px; width:320px; height:320px;
-    background: radial-gradient(circle, rgba(255,255,255,.25), transparent 65%);
-}}
-.hero h1 {{ color:#fff !important; font-weight:800; font-size:2.3rem; margin:0 0 6px 0; }}
-.hero p  {{ color:rgba(255,255,255,.88) !important; margin:0; font-size:1.02rem; }}
-.hero .pill {{
-    display:inline-block; margin:14px 8px 0 0; padding:5px 14px; border-radius:30px;
-    background:rgba(255,255,255,.18); font-size:.82rem; color:#fff; backdrop-filter: blur(4px);
-}}
+.hero {
+  position:relative; overflow:hidden; border-radius:28px; padding:36px 42px; margin-bottom:22px;
+  color:#fff; border:1px solid var(--glass-border);
+  background:
+    radial-gradient(520px 260px at 88% 10%, rgba(229,9,20,.75), transparent 62%),
+    linear-gradient(120deg,#0b0b0e 0%,#1d0507 55%,#46060b 100%);
+  background-size:140% 140%; animation: heroShift 16s ease-in-out infinite;
+  box-shadow: 0 22px 50px rgba(229,9,20,.28), inset 0 1px 0 rgba(255,255,255,.14);
+}
+.hero:before {
+  content:""; position:absolute; left:0; top:0; bottom:0; width:7px;
+  background:linear-gradient(180deg,#FF3D4A,#E50914 55%,#7A0A10);
+  box-shadow:0 0 24px rgba(229,9,20,.9);
+}
+.hero .hero-title { color:#fff !important; font-weight:800; font-size:2.35rem; margin:0 0 8px 0; letter-spacing:-.01em; line-height:1.2; }
+.hero .hero-title .accent { color:#E50914 !important; text-shadow:0 0 22px rgba(229,9,20,.7); }
+.hero p  { color:rgba(255,255,255,.80) !important; margin:0; font-size:1.02rem; }
+.hero .pill {
+  display:inline-block; margin:16px 8px 0 0; padding:6px 15px; border-radius:30px;
+  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.16);
+  backdrop-filter: blur(10px); font-size:.82rem; color:#fff; transition:all .25s ease;
+}
+.hero .pill:hover { background:rgba(229,9,20,.35); border-color:rgba(229,9,20,.8); transform:translateY(-2px); }
+@keyframes heroShift { 0%,100% {background-position:0% 50%;} 50% {background-position:100% 50%;} }
 
-/* ---------- KPI CARDS ---------- */
-.kpi {{
-    border-radius: 20px; padding: 20px 22px; color:#fff; min-height: 132px;
-    box-shadow: 0 10px 24px rgba(31,37,71,.18); transition: transform .2s ease;
-}}
-.kpi:hover {{ transform: translateY(-4px); }}
-.kpi-label {{ font-size:.78rem; letter-spacing:.09em; text-transform:uppercase; opacity:.9; font-weight:600; }}
-.kpi-value {{ font-size:1.85rem; font-weight:800; line-height:1.25; margin:4px 0 2px; word-break:break-word; }}
-.kpi-sub   {{ font-size:.8rem; opacity:.85; }}
+/* ---------- KPI CARDS (glass over colour) ---------- */
+.kpi {
+  position:relative; overflow:hidden; border-radius:20px; padding:20px 22px; color:#fff; min-height:132px;
+  border:1px solid rgba(255,255,255,.16); backdrop-filter: blur(12px);
+  box-shadow: 0 12px 28px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+  transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+}
+.kpi:before {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(160deg, rgba(255,255,255,.22) 0%, rgba(255,255,255,0) 46%);
+}
+.kpi:hover { transform:translateY(-5px); border-color:rgba(255,255,255,.4);
+  box-shadow: 0 16px 38px rgba(229,9,20,.45), inset 0 1px 0 rgba(255,255,255,.25); }
+.kpi-label { font-size:.76rem; letter-spacing:.1em; text-transform:uppercase; opacity:.88; font-weight:600; }
+.kpi-value { font-size:1.85rem; font-weight:800; line-height:1.25; margin:4px 0 2px; word-break:break-word; color:#fff; }
+.kpi-sub   { font-size:.8rem; opacity:.82; }
 
 /* ---------- CATEGORY CARDS ---------- */
-.cat {{
-    border-radius: 18px; padding: 16px 18px; color:#fff; min-height: 128px;
-    box-shadow: 0 8px 20px rgba(31,37,71,.15); margin-bottom: 14px;
-}}
-.cat-name  {{ font-weight:700; font-size:.98rem; margin-bottom:6px; word-break:break-word; }}
-.cat-count {{ font-size:1.55rem; font-weight:800; line-height:1.1; }}
-.cat-meta  {{ font-size:.78rem; opacity:.92; margin-top:4px; }}
-.cat-bar   {{ height:6px; border-radius:6px; background:rgba(255,255,255,.3); margin-top:10px; }}
-.cat-bar > div {{ height:6px; border-radius:6px; background:#fff; }}
+.cat {
+  position:relative; overflow:hidden; border-radius:18px; padding:16px 18px; color:#fff; min-height:128px;
+  border:1px solid rgba(255,255,255,.15); backdrop-filter: blur(10px); margin-bottom:14px;
+  box-shadow: 0 10px 24px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.16);
+  transition: transform .25s ease, box-shadow .25s ease;
+}
+.cat:before { content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,0) 45%); }
+.cat:hover { transform:translateY(-4px); box-shadow: 0 14px 32px rgba(229,9,20,.4), inset 0 1px 0 rgba(255,255,255,.22); }
+.cat-name  { font-weight:700; font-size:.98rem; margin-bottom:6px; word-break:break-word; color:#fff; }
+.cat-count { font-size:1.55rem; font-weight:800; line-height:1.1; color:#fff; }
+.cat-meta  { font-size:.78rem; opacity:.92; margin-top:4px; color:#fff; }
+.cat-bar   { height:6px; border-radius:6px; background:rgba(0,0,0,.35); margin-top:10px; }
+.cat-bar > div { height:6px; border-radius:6px; background:#fff; box-shadow:0 0 10px rgba(255,255,255,.7); }
 
 /* ---------- SECTION TITLES ---------- */
-.sec {{
-    font-weight:700; font-size:1.25rem; margin: 26px 0 12px 0; color:{INK};
-    display:flex; align-items:center; gap:10px;
-}}
-.sec:before {{
-    content:""; width:6px; height:26px; border-radius:6px;
-    background:linear-gradient(180deg,#6366F1,#EC4899);
-}}
-.sub {{ color:#5b6188; font-size:.9rem; margin:-6px 0 12px 16px; }}
+.sec { font-weight:700; font-size:1.25rem; margin:26px 0 12px 0; color:var(--txt);
+  display:flex; align-items:center; gap:10px; }
+.sec:before { content:""; width:6px; height:26px; border-radius:6px;
+  background:linear-gradient(180deg,#FF3D4A,#E50914 60%,#7A0A10); box-shadow:0 0 14px rgba(229,9,20,.8); }
+.sub { color:var(--muted); font-size:.9rem; margin:-6px 0 12px 16px; }
 
 /* ---------- TABS ---------- */
-.stTabs [data-baseweb="tab-list"] {{
-    gap: 8px; background: rgba(255,255,255,.65); padding: 8px; border-radius: 18px;
-    box-shadow: 0 6px 18px rgba(31,37,71,.08); flex-wrap: wrap;
-}}
-.stTabs [data-baseweb="tab"] {{
-    height: 44px; border-radius: 12px; padding: 0 18px !important; font-weight:600; color:{INK};
-    background: transparent;
-}}
-.stTabs [aria-selected="true"] {{
-    background: linear-gradient(120deg,#6366F1,#EC4899) !important; color:#fff !important;
-    box-shadow: 0 6px 14px rgba(99,102,241,.4);
-}}
-.stTabs [aria-selected="true"] p {{ color:#fff !important; }}
-.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display:none; }}
+.stTabs [data-baseweb="tab-list"] {
+  gap:6px; background:var(--glass); padding:8px; border-radius:18px; flex-wrap:wrap;
+  border:1px solid var(--glass-border); backdrop-filter: blur(14px);
+  box-shadow: 0 10px 26px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.stTabs [data-baseweb="tab"] {
+  height:44px; border-radius:12px; padding:0 18px !important; font-weight:600;
+  background:transparent; transition:all .22s ease;
+}
+.stTabs [data-baseweb="tab"] p { color:var(--muted) !important; }
+.stTabs [data-baseweb="tab"]:hover { background:rgba(229,9,20,.16); }
+.stTabs [data-baseweb="tab"]:hover p { color:#fff !important; }
+.stTabs [aria-selected="true"] {
+  background:linear-gradient(120deg,#E50914,#B20710) !important;
+  box-shadow:0 0 20px rgba(229,9,20,.6), inset 0 1px 0 rgba(255,255,255,.3);
+}
+.stTabs [aria-selected="true"] p { color:#fff !important; }
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display:none; }
 
-/* ---------- CHART CARDS ---------- */
-[data-testid="stPlotlyChart"] {{
-    background:#fff; border-radius:20px; padding:10px;
-    box-shadow: 0 8px 22px rgba(31,37,71,.09);
-}}
+/* ---------- CHART CARDS (glass) ---------- */
+[data-testid="stPlotlyChart"] {
+  background:var(--glass); border:1px solid var(--glass-border); border-radius:20px; padding:10px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);
+  transition: border-color .25s ease, box-shadow .25s ease;
+}
+[data-testid="stPlotlyChart"]:hover { border-color:rgba(229,9,20,.55);
+  box-shadow: 0 14px 34px rgba(229,9,20,.25), inset 0 1px 0 rgba(255,255,255,.1); }
 
-/* ---------- GRADIENT TABLES ---------- */
-.tbl-wrap {{
-    border-radius:18px; overflow:auto; background:#fff; margin-bottom:12px;
-    box-shadow: 0 8px 22px rgba(31,37,71,.10);
-}}
-.tbl-wrap table {{ border-collapse:collapse; width:100%; font-size:.86rem; }}
-.tbl-wrap th {{
-    position:sticky; top:0; z-index:2; padding:12px 14px; text-align:center !important;
-    color:#fff !important; font-weight:600; letter-spacing:.02em;
-    background:linear-gradient(120deg,#4338CA,#7C3AED,#DB2777) !important;
-}}
-.tbl-wrap td {{ padding:9px 14px; text-align:center; color:{INK}; border-bottom:1px solid #eef0fa; }}
-.tbl-wrap tbody tr:nth-child(even) td {{ background-color:#f8f9ff; }}
-.tbl-wrap tbody tr:hover td {{ filter:brightness(.96); }}
+/* ---------- GLASS TABLES ---------- */
+.tbl-wrap {
+  border-radius:18px; overflow:auto; margin-bottom:12px; background:var(--glass);
+  border:1px solid var(--glass-border); backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.tbl-wrap table { border-collapse:collapse; width:100%; font-size:.86rem; }
+.tbl-wrap th {
+  position:sticky; top:0; z-index:2; padding:13px 14px; text-align:center !important;
+  color:#fff !important; font-weight:600; letter-spacing:.03em; border:0 !important;
+  background:linear-gradient(120deg,#5a070c,#B20710 45%,#E50914) !important;
+  box-shadow:0 2px 12px rgba(229,9,20,.35);
+}
+.tbl-wrap td { padding:9px 14px; text-align:center; color:var(--txt);
+  border-bottom:1px solid rgba(255,255,255,.07); transition:filter .15s ease; }
+.tbl-wrap tbody tr:nth-child(even) td { background-color:rgba(255,255,255,.03); }
+.tbl-wrap tbody tr:hover td { filter:brightness(1.25) saturate(1.1); }
+.tbl-wrap::-webkit-scrollbar { height:9px; width:9px; }
+.tbl-wrap::-webkit-scrollbar-thumb { background:rgba(229,9,20,.6); border-radius:8px; }
 
 /* ---------- SIDEBAR ---------- */
-section[data-testid="stSidebar"] {{
-    background: linear-gradient(180deg,#1E1B4B 0%,#312E81 55%,#4C1D95 100%);
-}}
-section[data-testid="stSidebar"] * {{ color:#F1F2FF; }}
-section[data-testid="stSidebar"] [data-baseweb="select"] * {{ color:{INK} !important; }}
-section[data-testid="stSidebar"] [data-baseweb="tag"] * {{ color:#fff !important; }}
-section[data-testid="stSidebar"] input {{ color:{INK} !important; }}
-section[data-testid="stSidebar"] [data-testid="stFileUploader"] section {{
-    background: rgba(255,255,255,.94); border-radius: 14px;
-}}
-section[data-testid="stSidebar"] [data-testid="stFileUploader"] section * {{ color:{INK} !important; }}
-section[data-testid="stSidebar"] [data-testid="stFileUploader"] button {{
-    background:#fff; border:1px solid #c7cbe8;
-}}
-.brand-box {{
-    background:rgba(255,255,255,.12); border-radius:18px; padding:16px 18px; margin-bottom:14px;
-}}
-.brand-box h2 {{ margin:0; font-size:1.35rem; font-weight:800; color:#fff !important; }}
-.brand-box h2 span {{ color:#F9A8D4 !important; }}
-.brand-box p {{ margin:2px 0 0 0; font-size:.78rem; opacity:.85; color:#fff !important; }}
+section[data-testid="stSidebar"] {
+  background: linear-gradient(180deg, rgba(24,8,10,.96) 0%, rgba(12,12,15,.98) 60%, rgba(30,5,8,.97) 100%);
+  border-right:1px solid rgba(229,9,20,.35); backdrop-filter: blur(18px);
+}
+section[data-testid="stSidebar"] * { color:var(--txt); }
+.brand-box {
+  background:var(--glass-strong); border:1px solid var(--glass-border); border-radius:18px;
+  padding:16px 18px; margin-bottom:14px; backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 8px 22px rgba(0,0,0,.4);
+}
+.brand-box h2 { margin:0; font-size:1.4rem; font-weight:800; color:#fff !important; letter-spacing:-.01em; }
+.brand-box h2 span { color:#E50914 !important; text-shadow:0 0 16px rgba(229,9,20,.7); }
+.brand-box p { margin:2px 0 0 0; font-size:.78rem; color:var(--muted) !important; }
 
-div[data-testid="stDownloadButton"] button, .stButton button {{
-    background: linear-gradient(120deg,#6366F1,#EC4899); color:#fff; border:0;
-    border-radius:12px; font-weight:600; padding:.55rem 1.2rem;
-}}
+/* ---------- INPUTS (glass) ---------- */
+/* control boxes: works with both old (data-baseweb) and new Streamlit markup */
+[data-testid="stMultiSelect"] > div:last-child > div,
+[data-testid="stSelectbox"] > div:last-child > div,
+[data-testid="stTextInput"] div:has(> input),
+[data-testid="stNumberInput"] div:has(> input),
+[data-testid="stTextArea"] div:has(> textarea),
+.stApp [data-baseweb="select"] > div, .stApp [data-baseweb="input"] > div, .stApp [data-baseweb="textarea"] > div {
+  background:rgba(255,255,255,.07) !important; color:var(--txt) !important;
+  border:1px solid rgba(255,255,255,.16) !important; border-radius:12px !important;
+  transition:border-color .2s ease, box-shadow .2s ease;
+}
+[data-testid="stMultiSelect"] > div:last-child > div:hover,
+[data-testid="stSelectbox"] > div:last-child > div:hover,
+[data-testid="stMultiSelect"] > div:last-child > div:focus-within,
+[data-testid="stSelectbox"] > div:last-child > div:focus-within,
+[data-testid="stTextInput"] div:has(> input):focus-within,
+[data-testid="stTextArea"] div:has(> textarea):focus-within {
+  border-color:rgba(229,9,20,.9) !important; box-shadow:0 0 0 3px rgba(229,9,20,.22);
+}
+.stApp input, .stApp textarea { background:transparent !important; border:0 !important; color:var(--txt) !important; box-shadow:none !important; }
+.stApp input::placeholder, .stApp textarea::placeholder { color:var(--muted) !important; opacity:1; }
+[data-testid="stSelectbox"] > div:last-child > div, [data-testid="stSelectbox"] > div:last-child > div * { color:var(--txt) !important; }
+[data-testid="stMultiSelect"] > div:last-child > div { color:var(--txt) !important; }
+
+/* dropdown lists */
+div[data-testid="stSelectboxVirtualDropdown"], [role="listbox"], ul[role="listbox"],
+[data-baseweb="popover"] [role="listbox"], [data-baseweb="menu"] {
+  background:#17171c !important; border:1px solid rgba(229,9,20,.45); border-radius:12px;
+}
+[role="option"], [role="option"] * { color:var(--txt) !important; background:transparent !important; }
+[role="option"]:hover, [role="option"][aria-selected="true"] { background:rgba(229,9,20,.28) !important; }
+[data-baseweb="popover"] > div { background:transparent !important; }
+
+/* selected tags in multiselects */
+[data-testid="stMultiSelectTagsContainer"] [data-baseweb="tag"], .stApp [data-baseweb="tag"] {
+  background:linear-gradient(120deg,#E50914,#B20710) !important; border-radius:8px !important;
+}
+[data-testid="stMultiSelectTagsContainer"] [data-baseweb="tag"] *, .stApp [data-baseweb="tag"] * { color:#fff !important; }
+
+[data-testid="stSlider"] [role="slider"] { background:#E50914 !important; box-shadow:0 0 12px rgba(229,9,20,.9); border-color:#fff !important; }
+[data-testid="stSliderThumbValue"], [data-testid="stSliderTickBarMin"], [data-testid="stSliderTickBarMax"] { color:#FF6B6B !important; }
+
+[data-testid="stFileUploader"] section {
+  background:var(--glass); border:1px dashed rgba(229,9,20,.6); border-radius:14px;
+}
+[data-testid="stFileUploader"] section * { color:var(--txt) !important; }
+[data-testid="stFileUploader"] button { background:rgba(255,255,255,.1) !important; border:1px solid rgba(255,255,255,.25) !important; }
+
+[data-testid="stExpander"] { background:var(--glass); border:1px solid var(--glass-border); border-radius:14px; }
+[data-testid="stExpander"] summary p { color:var(--txt) !important; }
+[data-testid="stCode"] pre, [data-testid="stCode"] code { background:#101014 !important; color:#F5F5F7 !important; }
+[data-testid="stAlert"] { background:rgba(229,9,20,.10) !important; border:1px solid rgba(229,9,20,.4); border-radius:14px; }
+[data-testid="stAlert"] * { color:var(--txt) !important; }
+
+div[data-testid="stDownloadButton"] button, .stButton button {
+  background:linear-gradient(120deg,#E50914,#B20710); color:#fff !important; border:1px solid rgba(255,255,255,.2);
+  border-radius:12px; font-weight:600; padding:.55rem 1.2rem; transition:all .22s ease;
+  box-shadow:0 6px 18px rgba(229,9,20,.35);
+}
+div[data-testid="stDownloadButton"] button:hover, .stButton button:hover {
+  transform:translateY(-2px); box-shadow:0 10px 26px rgba(229,9,20,.6); filter:brightness(1.1);
+}
+div[data-testid="stDownloadButton"] button p, .stButton button p { color:#fff !important; }
 </style>
-""",
-    unsafe_allow_html=True,
-)
+""".replace("__TXT__", INK).replace("__MUTED__", MUTED)
+
+st.markdown(GLASS_CSS, unsafe_allow_html=True)
 
 
 # ----------------------------------------------------------------------------
@@ -467,12 +602,13 @@ def category_cards(df, col, order=None, per_row=4):
 def gradient_table(df, gradients=None, formats=None, max_height=430, max_rows=1000):
     """Beautiful HTML table: gradient header + per-column colour gradients."""
     shown = df.head(max_rows)
+    shown = shown.copy()
     sty = shown.style.hide(axis="index")
     if formats:
-        sty = sty.format(formats, na_rep="–")
+        sty = sty.format({k: v for k, v in formats.items() if k in shown.columns}, na_rep="–")
     for col, cmap in (gradients or {}).items():
         if col in shown.columns and pd.api.types.is_numeric_dtype(shown[col]):
-            sty = sty.background_gradient(cmap=cmap, subset=[col])
+            sty = sty.background_gradient(cmap=cm(cmap), subset=[col])
     html = re.sub(r">\s+<", "><", sty.to_html())
     st.markdown(
         f'<div class="tbl-wrap" style="max-height:{max_height}px">{html}</div>',
@@ -483,17 +619,21 @@ def gradient_table(df, gradients=None, formats=None, max_height=430, max_rows=10
 
 
 def style_fig(fig, height=400, legend=True):
+    grid = "rgba(255,255,255,.09)"
     fig.update_layout(
         height=height,
-        template="plotly_white",
+        template="plotly_dark",
         font=dict(family="Poppins, sans-serif", color=INK, size=12),
         margin=dict(l=20, r=20, t=55, b=25),
         title=dict(font=dict(size=16, color=INK), x=0.02),
         showlegend=legend,
-        paper_bgcolor="#fff",
-        plot_bgcolor="#fff",
-        legend=dict(orientation="h", y=-0.2),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", y=-0.2, font=dict(color=INK)),
+        hoverlabel=dict(bgcolor="#17171c", bordercolor=RED, font=dict(color="#fff", family="Poppins")),
     )
+    fig.update_xaxes(gridcolor=grid, zerolinecolor=grid, linecolor=grid)
+    fig.update_yaxes(gridcolor=grid, zerolinecolor=grid, linecolor=grid)
     return fig
 
 
@@ -634,7 +774,7 @@ with st.sidebar:
 st.markdown(
     f"""
 <div class="hero">
-  <h1>🚗 Automobile Analytics Dashboard</h1>
+  <div class="hero-title">🚗 Automobile <span class="accent">Analytics</span> Dashboard</div>
   <p>Sales and price analysis across brands, fuel types, transmissions, model years and condition.</p>
   <span class="pill">📦 {len(df):,} vehicles</span>
   <span class="pill">🏷️ {df['brand'].nunique()} brands</span>
@@ -680,9 +820,9 @@ with tabs[0]:
     section("Price Distribution", "How listing prices are spread, and how many cars sit in each price range.")
     c1, c2 = st.columns([3, 2])
     with c1:
-        fig = px.histogram(df, x="price", nbins=40, marginal="box", color_discrete_sequence=["#6366F1"],
+        fig = px.histogram(df, x="price", nbins=40, marginal="box", color_discrete_sequence=["#E50914"],
                            labels={"price": "Price (USD)"}, title="Distribution of Automobile Prices")
-        fig.update_traces(marker_line_width=0.5, marker_line_color="#fff", selector=dict(type="histogram"))
+        fig.update_traces(marker_line_width=0.5, marker_line_color="#0A0A0D", selector=dict(type="histogram"))
         chart(fig, height=430, legend=False)
     with c2:
         pr = df["price_range"].value_counts().reindex(PRICE_RANGE_ORDER).dropna().reset_index()
@@ -719,13 +859,13 @@ with tabs[1]:
     c1, c2 = st.columns(2)
     with c1:
         top = stats.sort_values("Avg Price", ascending=False).head(topn)
-        fig = px.bar(top, x="Brand", y="Avg Price", color="Avg Price", color_continuous_scale="Viridis",
+        fig = px.bar(top, x="Brand", y="Avg Price", color="Avg Price", color_continuous_scale=NF_AMBER,
                      title=f"Top {len(top)} Brands by Average Price", text_auto=".2s")
         fig.update_layout(coloraxis_showscale=False)
         chart(fig, height=430, legend=False)
     with c2:
         top = stats.head(topn)
-        fig = px.bar(top, x="Brand", y="Cars", color="Cars", color_continuous_scale="Sunsetdark",
+        fig = px.bar(top, x="Brand", y="Cars", color="Cars", color_continuous_scale=NF_RED,
                      title=f"Top {len(top)} Brands by Number of Cars", text_auto=True)
         fig.update_layout(coloraxis_showscale=False)
         chart(fig, height=430, legend=False)
@@ -743,7 +883,7 @@ with tabs[1]:
     with c2:
         mt = m_stats.sort_values("Avg Price", ascending=False).head(topn_slider("Models to show", sub["model"].nunique(), 12, key="model_n"))
         fig = px.bar(mt, x="Avg Price", y="Model", orientation="h", color="Avg Price",
-                     color_continuous_scale="Plasma", title=f"{brand_pick}: Average Price by Model")
+                     color_continuous_scale=NF_FIRE, title=f"{brand_pick}: Average Price by Model")
         fig.update_layout(coloraxis_showscale=False, yaxis=dict(autorange="reversed"))
         chart(fig, height=max(320, 28 * len(mt) + 120), legend=False)
     gradient_table(m_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=420)
@@ -761,7 +901,7 @@ with tabs[2]:
         fig = px.pie(fuel_stats, names="Fuel Type", values="Cars", hole=0.55,
                      color_discrete_sequence=PALETTE, title="Distribution of Automobile Fuel Types")
         fig.update_traces(textinfo="percent", textposition="inside",
-                          marker=dict(line=dict(color="#fff", width=2)))
+                          marker=dict(line=dict(color="#0A0A0D", width=2)))
         chart(fig, height=430)
     with c2:
         fs = fuel_stats.sort_values("Avg Price", ascending=False)
@@ -778,7 +918,7 @@ with tabs[2]:
     with c1:
         tt = t_stats.head(topn_t)
         fig = px.bar(tt, x="Cars", y="Transmission", orientation="h", color="Cars",
-                     color_continuous_scale="Tealgrn", title="Cars per Transmission", text_auto=True)
+                     color_continuous_scale=NF_RED, title="Cars per Transmission", text_auto=True)
         fig.update_layout(coloraxis_showscale=False, yaxis=dict(autorange="reversed"))
         chart(fig, height=max(340, 30 * len(tt) + 120), legend=False)
     with c2:
@@ -804,11 +944,11 @@ with tabs[3]:
     m_stats = m_stats.sort_values("__o").drop(columns="__o")
     with c1:
         fig = px.bar(m_stats, x="Mileage Category", y="Cars", color="Mileage Category", text_auto=True,
-                     color_discrete_sequence=["#10B981", "#F59E0B", "#EF4444"], title="Cars by Mileage Category")
+                     color_discrete_sequence=["#46D369", "#F5A623", "#E50914"], title="Cars by Mileage Category")
         chart(fig, height=400, legend=False)
     with c2:
         fig = px.bar(m_stats, x="Mileage Category", y="Avg Price", color="Mileage Category", text_auto=".3s",
-                     color_discrete_sequence=["#10B981", "#F59E0B", "#EF4444"], title="Average Price by Mileage Category")
+                     color_discrete_sequence=["#46D369", "#F5A623", "#E50914"], title="Average Price by Mileage Category")
         chart(fig, height=400, legend=False)
     gradient_table(m_stats, STAT_GRADIENTS, STAT_FORMATS, max_height=220)
 
@@ -832,11 +972,11 @@ with tabs[3]:
     with c1:
         fig = px.line(y_stats, x="model_year", y="Avg_Price", markers=True,
                       labels={"model_year": "Manufacturing Year", "Avg_Price": "Average Price (USD)"},
-                      title="Average Car Price by Manufacturing Year", color_discrete_sequence=["#EC4899"])
+                      title="Average Car Price by Manufacturing Year", color_discrete_sequence=["#E50914"])
         fig.update_traces(line=dict(width=3), marker=dict(size=8))
         chart(fig, height=420, legend=False)
     with c2:
-        fig = px.bar(y_stats, x="model_year", y="Cars", color="Cars", color_continuous_scale="Purp",
+        fig = px.bar(y_stats, x="model_year", y="Cars", color="Cars", color_continuous_scale=NF_RED,
                      labels={"model_year": "Model Year"}, title="Vehicles by Model Year")
         fig.update_layout(coloraxis_showscale=False)
         chart(fig, height=420, legend=False)
@@ -858,7 +998,7 @@ with tabs[4]:
     with c1:
         fig = px.pie(a_stats, names="Accident History", values="Cars", hole=0.55,
                      color_discrete_sequence=PALETTE, title="Accident History Distribution")
-        fig.update_traces(marker=dict(line=dict(color="#fff", width=2)))
+        fig.update_traces(marker=dict(line=dict(color="#0A0A0D", width=2)))
         chart(fig, height=400)
     with c2:
         fig = px.bar(a_stats, x="Accident History", y="Avg Price", color="Accident History", text_auto=".3s",
@@ -880,7 +1020,7 @@ with tabs[4]:
             fig = px.bar(top, x="Cars", y=title, orientation="h", text_auto=True,
                          color=title, color_discrete_map={n: colour_hex(n) for n in top[title]},
                          title=f"Cars by {title}")
-            fig.update_traces(marker_line_color="#CBD5E1", marker_line_width=1)
+            fig.update_traces(marker_line_color="rgba(255,255,255,.45)", marker_line_width=1)
             fig.update_layout(yaxis=dict(autorange="reversed"))
             chart(fig, height=max(340, 30 * len(top) + 120), legend=False)
             gradient_table(cs, STAT_GRADIENTS, STAT_FORMATS, max_height=380)
@@ -896,7 +1036,7 @@ with tabs[5]:
     corr.columns = [LABELS.get(c, c) for c in corr.columns]
     c1, c2 = st.columns([3, 2])
     with c1:
-        fig = px.imshow(corr, text_auto=".2f", color_continuous_scale="RdBu_r", zmin=-1, zmax=1, aspect="auto",
+        fig = px.imshow(corr, text_auto=".2f", color_continuous_scale=NF_DIV, zmin=-1, zmax=1, aspect="auto",
                         title="Correlation Heatmap")
         chart(fig, height=480, legend=False)
     with c2:
@@ -1025,18 +1165,13 @@ with tabs[7]:
         view = view[mask]
     view = view.sort_values(sort_col, ascending=asc)
     st.markdown(f"**{len(view):,}** matching vehicles")
-    n_rows = st.slider("Rows to display", 50, min(5000, max(100, len(view))), min(500, max(50, len(view))), step=50) if len(view) > 100 else len(view)
+    n_rows = st.slider("Rows to display", 50, min(2000, max(100, len(view))), min(300, max(50, len(view))), step=50) if len(view) > 100 else len(view)
     table = view[show_cols].head(n_rows).rename(columns=LABELS)
     grads = {"Price": "YlOrRd", "Mileage": "BuPu", "Model Year": "GnBu",
              "Horsepower": "YlGn", "Engine Capacity (L)": "PuRd"}
     fmts = {"Price": "${:,.0f}", "Mileage": "{:,.0f}", "Model Year": "{:.0f}",
             "Horsepower": "{:,.0f}", "Engine Capacity (L)": "{:.1f}"}
-    sty = table.style
-    for c, cm in grads.items():
-        if c in table.columns:
-            sty = sty.background_gradient(cmap=cm, subset=[c])
-    sty = sty.format({k: v for k, v in fmts.items() if k in table.columns})
-    st.dataframe(sty, height=560, hide_index=True, **STRETCH)
+    gradient_table(table, grads, fmts, max_height=620, max_rows=n_rows)
     st.download_button("⬇ Download filtered data (CSV)", view[show_cols].to_csv(index=False),
                        "automobile_filtered.csv", "text/csv")
 
@@ -1065,7 +1200,7 @@ with tabs[8]:
         if "missing_before" in load_log:
             mb = load_log["missing_before"].reset_index().rename(columns={"index": "Column"})
             fig = px.bar(mb, x="Column", y="Missing Values", color="Missing Values",
-                         color_continuous_scale="Reds", title="Missing Values Before Data Cleaning")
+                         color_continuous_scale=NF_RED, title="Missing Values Before Data Cleaning")
             fig.update_layout(coloraxis_showscale=False)
             fig.update_xaxes(tickangle=-40)
             chart(fig, height=380, legend=False)
@@ -1090,7 +1225,7 @@ with tabs[8]:
                        {c: "{:,.2f}" for c in ["Q1", "Q3", "IQR", "Lower Limit", "Upper Limit"]} | {"Outliers Capped": "{:,.0f}"},
                        max_height=220)
         c1, c2, c3 = st.columns(3)
-        for holder, col, colour in zip([c1, c2, c3], IQR_COLUMNS, ["#6366F1", "#EC4899", "#14B8A6"]):
+        for holder, col, colour in zip([c1, c2, c3], IQR_COLUMNS, ["#E50914", "#F5A623", "#FF6B6B"]):
             with holder:
                 orig = base_df[col + "_original"] if col + "_original" in base_df else base_df[col]
                 fig = go.Figure()
@@ -1105,7 +1240,7 @@ with tabs[8]:
     gradient_table(dt, {"Unique Values": "YlGnBu"}, {"Unique Values": "{:,.0f}"}, max_height=360)
 
 st.markdown(
-    f'<div style="text-align:center;color:#6b7194;font-size:.8rem;margin-top:30px">'
+    f'<div style="text-align:center;color:#7c7c88;font-size:.8rem;margin-top:30px">'
     f"Automobile Sales &amp; Price Analysis · built with Streamlit &amp; Plotly</div>",
     unsafe_allow_html=True,
 )
