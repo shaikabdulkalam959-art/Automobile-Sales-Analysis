@@ -103,7 +103,8 @@ try:
     from matplotlib.colors import LinearSegmentedColormap
 
     for _n, _c in CMAP_DEFS.items():
-        _mpl_cmaps.register(LinearSegmentedColormap.from_list(_n, _c), name=_n, force=True)
+        if _n not in _mpl_cmaps:
+            _mpl_cmaps.register(LinearSegmentedColormap.from_list(_n, _c), name=_n)
 except Exception:  # noqa: BLE001  (fall back to the built-in colormap names)
     CMAP_ALIAS = {}
 
@@ -128,7 +129,8 @@ LABELS = {
     "clean_title": "Clean Title", "price": "Price",
     "engine_capacity": "Engine Capacity (L)", "horsepower": "Horsepower",
     "mileage_category": "Mileage Category", "price_range": "Price Range",
-    "car_age": "Car Age",
+    "car_age": "Car Age (yrs)", "miles_per_year": "Miles / Year",
+    "price_per_mile": "Price / Mile", "mileage_source": "Mileage Source",
 }
 
 # ----------------------------------------------------------------------------
@@ -487,6 +489,38 @@ def prepare_cleaned(df: pd.DataFrame):
     return df, log
 
 
+MILEAGE_ALIASES = ["milage", "mileage", "miles", "odometer", "mileage_miles"]
+
+
+def _parse_miles(col: pd.Series) -> pd.Series:
+    """Numbers stay numbers; text like '51,000 mi.' is parsed into 51000.0."""
+    if pd.api.types.is_numeric_dtype(col):
+        return col.astype("float64")
+    txt = col.astype("string").str.extract(r"([\d,]+(?:\.\d+)?)")[0].str.replace(",", "", regex=False)
+    return pd.to_numeric(txt, errors="coerce").astype("float64")
+
+
+def normalize_mileage(df: pd.DataFrame, log: dict):
+    """Make sure a clean numeric `milage` column exists, whatever the file looked like."""
+    df = df.copy()
+    src = next((c for c in df.columns if c.lower() in MILEAGE_ALIASES), None)
+    if src is None:
+        src = next((c for c in df.columns
+                    if "mil" in c.lower() and not c.endswith("_original") and c != "mileage_category"), None)
+    if src is None:
+        df["milage"] = np.nan
+    elif src != "milage":
+        df["milage"] = df[src]
+    df["milage"] = _parse_miles(df["milage"])
+    if "milage_original" in df.columns:
+        df["milage_original"] = _parse_miles(df["milage_original"])
+        # capped column empty/missing -> fall back to the original values
+        df["milage"] = df["milage"].fillna(df["milage_original"])
+    log["mileage_found"] = int(df["milage"].notna().sum())
+    log["mileage_empty"] = int(df["milage"].isna().sum())
+    return df, log
+
+
 def looks_clean(df: pd.DataFrame) -> bool:
     return {"engine_capacity", "horsepower"}.issubset(df.columns) and pd.api.types.is_numeric_dtype(df["price"])
 
@@ -498,7 +532,8 @@ def load_data(file_bytes: bytes | None, path_str: str | None):
         raw = pd.read_csv(io.BytesIO(file_bytes))
     else:
         raw = pd.read_csv(path_str)
-    return clean_raw(raw) if not looks_clean(raw) else prepare_cleaned(raw)
+    df_out, log_out = clean_raw(raw) if not looks_clean(raw) else prepare_cleaned(raw)
+    return normalize_mileage(df_out, log_out)
 
 
 def find_default_file() -> str | None:
@@ -528,13 +563,30 @@ def find_default_file() -> str | None:
 
 
 def enrich(df: pd.DataFrame, use_capped: bool) -> pd.DataFrame:
-    """Derived columns (mileage category, price range, age) + capped/original toggle."""
+    """Derived columns: car age, per-car mileage calculations, mileage category, price range."""
     df = df.copy()
     if not use_capped:
         for col in IQR_COLUMNS:
             if col + "_original" in df.columns:
                 df[col] = df[col + "_original"]
 
+    # ---- per-car mileage calculation ------------------------------------
+    df["car_age"] = (CURRENT_YEAR - df["model_year"]).clip(lower=0)
+    age = df["car_age"].clip(lower=1)                       # a brand-new car counts as 1 year
+
+    known = df["milage"].notna() & age.notna()
+    annual = (df.loc[known, "milage"] / age[known]).median() if known.any() else np.nan
+    if not np.isfinite(annual) or annual <= 0:
+        annual = 12000.0                                    # typical US annual mileage
+
+    df["mileage_source"] = np.where(df["milage"].notna(), "Recorded", "Estimated")
+    est_age = age.fillna(age.median() if age.notna().any() else 5.0)
+    df["milage"] = df["milage"].fillna(est_age * annual).round(0)   # estimate = age x median miles/year
+
+    df["miles_per_year"] = df["milage"] / age
+    df["price_per_mile"] = df["price"] / df["milage"].clip(lower=1)
+
+    # ---- categories -------------------------------------------------------
     df["mileage_category"] = np.select(
         [df["milage"] < 30000, df["milage"] < 70000],
         ["Low Mileage", "Medium Mileage"],
@@ -545,7 +597,6 @@ def enrich(df: pd.DataFrame, use_capped: bool) -> pd.DataFrame:
         ["Below 25K", "25K - 50K", "50K - 100K"],
         default="Above 100K",
     )
-    df["car_age"] = (CURRENT_YEAR - df["model_year"]).clip(lower=0)
     return df
 
 
@@ -987,6 +1038,71 @@ with tabs[3]:
     gradient_table(yt, {"Cars": "Blues", "Avg Price": "YlOrRd", "Avg Mileage": "BuPu"},
                    {"Cars": "{:,.0f}", "Avg Price": "${:,.0f}", "Avg Mileage": "{:,.0f}"}, max_height=420)
 
+    # ------------------------------------------------------------------ per-car mileage
+    section(
+        "Mileage Calculation for Every Car",
+        "Miles / Year = mileage ÷ car age (minimum 1 year) · Price / Mile = price ÷ mileage · "
+        "a missing mileage is estimated as car age × the dataset's median miles per year.",
+    )
+    n_est = int((df["mileage_source"] == "Estimated").sum())
+    kpi_row([
+        ("Avg Miles / Year", f"{df['miles_per_year'].mean():,.0f}", "Across filtered cars"),
+        ("Median Miles / Year", f"{df['miles_per_year'].median():,.0f}", "Typical annual usage"),
+        ("Avg Price / Mile", f"${df['price_per_mile'].mean():,.2f}", "Listing price per mile driven"),
+        ("Recorded Mileage", f"{len(df) - n_est:,}", f"{(len(df) - n_est) / len(df) * 100:.1f}% of cars"),
+        ("Estimated Mileage", f"{n_est:,}", "Calculated from car age"),
+    ])
+    st.write("")
+
+    by_brand_m = (
+        df.groupby("brand")
+        .agg(Cars=("price", "size"), Avg_Mileage=("milage", "mean"),
+             Avg_Miles_Year=("miles_per_year", "mean"), Avg_Price_Mile=("price_per_mile", "mean"))
+        .reset_index().sort_values("Avg_Miles_Year", ascending=False)
+    )
+    k = topn_slider("Brands to show in the chart", len(by_brand_m), 12, key="mileage_brand_n")
+    c1, c2 = st.columns(2)
+    with c1:
+        cap = df["miles_per_year"].quantile(0.99)
+        fig = px.histogram(df[df["miles_per_year"] <= cap], x="miles_per_year", nbins=45,
+                           color_discrete_sequence=["#E50914"], labels={"miles_per_year": "Miles per Year"},
+                           title="Distribution of Miles Driven per Year")
+        fig.update_traces(marker_line_width=0.5, marker_line_color="#0A0A0D")
+        chart(fig, height=400, legend=False)
+    with c2:
+        fig = px.bar(by_brand_m.head(k), x="brand", y="Avg_Miles_Year", color="Avg_Miles_Year",
+                     color_continuous_scale=NF_FIRE, text_auto=".3s",
+                     labels={"brand": "Brand", "Avg_Miles_Year": "Avg Miles / Year"},
+                     title=f"Top {min(k, len(by_brand_m))} Brands by Miles Driven per Year")
+        fig.update_layout(coloraxis_showscale=False)
+        chart(fig, height=400, legend=False)
+
+    section("Mileage by Brand")
+    bm = by_brand_m.rename(columns={"brand": "Brand", "Avg_Mileage": "Avg Mileage",
+                                    "Avg_Miles_Year": "Avg Miles / Year", "Avg_Price_Mile": "Avg Price / Mile"})
+    gradient_table(bm, {"Cars": "Blues", "Avg Mileage": "BuPu", "Avg Miles / Year": "YlOrRd", "Avg Price / Mile": "YlGn"},
+                   {"Cars": "{:,.0f}", "Avg Mileage": "{:,.0f}", "Avg Miles / Year": "{:,.0f}",
+                    "Avg Price / Mile": "${:,.2f}"}, max_height=420)
+
+    section("Mileage per Car", "Every car with its calculated mileage figures.")
+    cc1, cc2, cc3 = st.columns([2, 2, 3])
+    order_pick = cc1.radio("Show", ["Highest mileage", "Lowest mileage", "Most miles / year"], horizontal=False, key="mileage_pick")
+    n_cars = cc2.slider("Cars to list", 10, 500, 50, step=10, key="mileage_rows")
+    src_pick = cc3.multiselect("Mileage source", ["Recorded", "Estimated"], placeholder="Recorded + Estimated", key="mileage_src")
+    pool = df[df["mileage_source"].isin(src_pick)] if src_pick else df
+    sort_by, asc_ = {"Highest mileage": ("milage", False), "Lowest mileage": ("milage", True),
+                     "Most miles / year": ("miles_per_year", False)}[order_pick]
+    per_car = pool.sort_values(sort_by, ascending=asc_).head(n_cars)[
+        ["brand", "model", "model_year", "car_age", "milage", "miles_per_year", "price", "price_per_mile", "mileage_source"]
+    ].rename(columns=LABELS)
+    gradient_table(
+        per_car,
+        {"Mileage": "BuPu", "Miles / Year": "YlOrRd", "Price": "YlGn", "Price / Mile": "Oranges", "Car Age (yrs)": "GnBu"},
+        {"Model Year": "{:.0f}", "Car Age (yrs)": "{:.0f}", "Mileage": "{:,.0f}", "Miles / Year": "{:,.0f}",
+         "Price": "${:,.0f}", "Price / Mile": "${:,.2f}"},
+        max_height=520, max_rows=n_cars,
+    )
+
 # ============================================================================
 # TAB 5 — CONDITION & COLOURS
 # ============================================================================
@@ -1147,11 +1263,12 @@ with tabs[7]:
     section("Data Explorer", "Search, choose columns, sort and download the filtered data.")
     c1, c2, c3 = st.columns([3, 2, 2])
     q = c1.text_input("🔎 Search brand, model, fuel type, colour…", "")
-    sort_col = c2.selectbox("Sort by", ["price", "milage", "model_year", "horsepower", "engine_capacity"],
+    sort_col = c2.selectbox("Sort by", ["price", "milage", "miles_per_year", "price_per_mile", "model_year", "horsepower", "engine_capacity"],
                             format_func=lambda c: LABELS.get(c, c))
     asc = c3.radio("Order", ["Descending", "Ascending"], horizontal=True) == "Ascending"
 
-    default_cols = ["brand", "model", "model_year", "price", "milage", "fuel_type", "transmission",
+    default_cols = ["brand", "model", "model_year", "price", "milage", "miles_per_year", "price_per_mile",
+                    "mileage_source", "fuel_type", "transmission",
                     "engine_capacity", "horsepower", "accident", "clean_title", "ext_col", "int_col",
                     "mileage_category", "price_range"]
     show_cols = st.multiselect("Columns", [c for c in df.columns if not c.endswith("_original")],
@@ -1167,9 +1284,9 @@ with tabs[7]:
     st.markdown(f"**{len(view):,}** matching vehicles")
     n_rows = st.slider("Rows to display", 50, min(2000, max(100, len(view))), min(300, max(50, len(view))), step=50) if len(view) > 100 else len(view)
     table = view[show_cols].head(n_rows).rename(columns=LABELS)
-    grads = {"Price": "YlOrRd", "Mileage": "BuPu", "Model Year": "GnBu",
+    grads = {"Price": "YlOrRd", "Mileage": "BuPu", "Miles / Year": "Oranges", "Price / Mile": "YlGn", "Model Year": "GnBu",
              "Horsepower": "YlGn", "Engine Capacity (L)": "PuRd"}
-    fmts = {"Price": "${:,.0f}", "Mileage": "{:,.0f}", "Model Year": "{:.0f}",
+    fmts = {"Price": "${:,.0f}", "Mileage": "{:,.0f}", "Miles / Year": "{:,.0f}", "Price / Mile": "${:,.2f}", "Model Year": "{:.0f}",
             "Horsepower": "{:,.0f}", "Engine Capacity (L)": "{:.1f}"}
     gradient_table(table, grads, fmts, max_height=620, max_rows=n_rows)
     st.download_button("⬇ Download filtered data (CSV)", view[show_cols].to_csv(index=False),
@@ -1233,6 +1350,19 @@ with tabs[8]:
                 fig.add_trace(go.Box(y=base_df[col], name="Capped", marker_color="#94A3B8", boxmean=True))
                 fig.update_layout(title=f"{LABELS[col]} Outliers")
                 chart(fig, height=380, legend=False)
+
+    section("Mileage Check")
+    m_found = load_log.get("mileage_found", int(base_df["milage"].notna().sum()))
+    m_empty = load_log.get("mileage_empty", int(base_df["milage"].isna().sum()))
+    kpi_row([
+        ("Mileage Found in File", f"{m_found:,}", "Parsed to numbers"),
+        ("Mileage Empty in File", f"{m_empty:,}", "Estimated from car age"),
+        ("Estimated in View", f"{int((df['mileage_source'] == 'Estimated').sum()):,}", "After current filters"),
+    ])
+    if m_found == 0:
+        st.warning("No mileage values were found in this file, so every car's mileage is estimated "
+                   "(car age × typical annual miles). Check that your file has a mileage / milage column.")
+    st.write("")
 
     section("Data Types")
     dt = pd.DataFrame({"Column": base_df.columns, "Type": base_df.dtypes.astype(str).values,
